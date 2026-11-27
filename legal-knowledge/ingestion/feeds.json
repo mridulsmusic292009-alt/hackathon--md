@@ -1,0 +1,103 @@
+{
+  "version": "1.0.0",
+  "feeds": [
+    {
+      "feed_id": "FEED-CEN-INDIACODE",
+      "source_id": "SRC-UNI-INDIA-CODE-EGAZETTE",
+      "source_name": "India Code Statutory Repository",
+      "connector": "permitted_web_page",
+      "priority_tier": "A",
+      "official_url": "https://www.indiacode.nic.in/",
+      "issuing_authority": "Ministry of Law and Justice, Government of India",
+      "government_level": "central",
+      "jurisdiction_code": "IN-CENTRAL",
+      "subjects": ["statutes", "amendments", "legislation"],
+      "doc_type": "portal_guide",
+      "check_interval_hours": 24
+    },
+    {
+      "feed_id": "FEED-CEN-EGAZETTE",
+      "source_id": "SRC-FEED-EGAZETTE-NOTIFICATIONS",
+      "source_name": "e-Gazette of India Notifications Feed",
+      "connector": "permitted_web_page",
+      "priority_tier": "A",
+      "official_url": "https://egazette.gov.in/",
+      "issuing_authority": "Directorate of Printing / MoHUA",
+      "government_level": "central",
+      "jurisdiction_code": "IN-CENTRAL",
+      "subjects": ["gazette_notifications", "amendments"],
+      "doc_type": "notification",
+      "check_interval_hours": 24
+    },
+    {
+      "feed_id": "FEED-CEN-MYSCHEME",
+      "source_id": "SRC-UNI-MYSCHEME-PORTAL",
+      "source_name": "myScheme National Welfare Schemes Portal",
+      "connector": "permitted_web_page",
+      "priority_tier": "B",
+      "official_url": "https://www.myscheme.gov.in/",
+      "issuing_authority": "MeitY, Government of India",
+      "government_level": "central",
+      "jurisdiction_code": "IN-CENTRAL",
+      "subjects": ["government_schemes", "eligibility", "welfare"],
+      "doc_type": "scheme",
+      "check_interval_hours": 48
+    },
+    {
+      "feed_id": "FEED-CEN-CPGRAMS",
+      "source_id": "SRC-CEN-CPGRAMS-GRIEVANCE",
+      "source_name": "CPGRAMS Public Grievance Portal",
+      "connector": "permitted_web_page",
+      "priority_tier": "B",
+      "official_url": "https://pgportal.gov.in/",
+      "issuing_authority": "DARPG, Government of India",
+      "government_level": "central",
+      "jurisdiction_code": "IN-CENTRAL",
+      "subjects": ["public_services", "grievance"],
+      "doc_type": "portal_guide",
+      "check_interval_hours": 72
+    },
+    {
+      "feed_id": "FEED-CEN-NALSA",
+      "source_id": "SRC-CEN-NALSA-TELELAW",
+      "source_name": "NALSA Free Legal Aid Portal",
+      "connector": "permitted_web_page",
+      "priority_tier": "C",
+      "official_url": "https://nalsa.gov.in/",
+      "issuing_authority": "National Legal Services Authority",
+      "government_level": "central",
+      "jurisdiction_code": "IN-CENTRAL",
+      "subjects": ["legal_aid", "public_services"],
+      "doc_type": "portal_guide",
+      "check_interval_hours": 72
+    },
+    {
+      "feed_id": "FEED-UP-JANSUNWAI",
+      "source_id": "SRC-UP-IGRS-JANSUNWAI-01",
+      "source_name": "Uttar Pradesh Jan Sunwai / IGRS Portal",
+      "connector": "permitted_web_page",
+      "priority_tier": "D",
+      "official_url": "https://jansunwai.up.nic.in/",
+      "issuing_authority": "Government of Uttar Pradesh",
+      "government_level": "state",
+      "jurisdiction_code": "IN-UP",
+      "subjects": ["public_services", "grievance"],
+      "doc_type": "portal_guide",
+      "check_interval_hours": 72
+    },
+    {
+      "feed_id": "FEED-LOCAL-UNIVERSAL-DATASET",
+      "source_id": "SRC-UNI-BNS-2023-CORE",
+      "source_name": "Curated Universal Legal Knowledge Dataset",
+      "connector": "structured_dataset",
+      "priority_tier": "A",
+      "official_url": "https://www.indiacode.nic.in/handle/123456789/20062",
+      "issuing_authority": "Parliament of India",
+      "government_level": "central",
+      "jurisdiction_code": "IN-CENTRAL",
+      "subjects": ["criminal_law", "bns_2023"],
+      "doc_type": "act",
+      "check_interval_hours": 168
+    }
+  ]
+}

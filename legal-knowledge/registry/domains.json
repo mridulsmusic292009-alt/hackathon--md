@@ -1,0 +1,93 @@
+{
+  "domains": [
+    {
+      "code": "family_safety",
+      "group": "A",
+      "name_en": "Family & Personal Safety",
+      "name_hi": "परिवार और व्यक्तिगत सुरक्षा",
+      "description_en": "Domestic violence, maintenance, marriage, child protection, elderly parent welfare, harassment",
+      "aliases": ["women_safety"]
+    },
+    {
+      "code": "police_criminal",
+      "group": "B",
+      "name_en": "Police & Criminal Justice",
+      "name_hi": "पुलिस और आपराधिक न्याय",
+      "description_en": "FIR, Zero FIR, e-FIR, lost documents, theft, cybercrime, threats, missing persons",
+      "aliases": ["police"]
+    },
+    {
+      "code": "schemes_benefits",
+      "group": "C",
+      "name_en": "Government Schemes & Benefits",
+      "name_hi": "सरकारी योजनाएं और लाभ",
+      "description_en": "Pensions, ration cards, Aadhaar services, farmer assistance, housing, disability & labour welfare",
+      "aliases": ["pension"]
+    },
+    {
+      "code": "employment_labour",
+      "group": "D",
+      "name_en": "Employment & Labour",
+      "name_hi": "रोजगार और श्रम अधिकार",
+      "description_en": "Unpaid salary, termination threats, workplace harassment, minimum wage, EPFO, ESIC, unorganised workers",
+      "aliases": []
+    },
+    {
+      "code": "land_property",
+      "group": "E",
+      "name_en": "Land & Property",
+      "name_hi": "भूमि और संपत्ति",
+      "description_en": "Land records (Khatauni), mutation, property disputes, inheritance, illegal occupation, rent disputes",
+      "aliases": []
+    },
+    {
+      "code": "education",
+      "group": "F",
+      "name_en": "Education & Scholarships",
+      "name_hi": "शिक्षा और छात्रवृत्ति",
+      "description_en": "School admission (RTE), scholarships, fee grievances, educational certificates, university complaints",
+      "aliases": []
+    },
+    {
+      "code": "consumer_finance",
+      "group": "G",
+      "name_en": "Consumer & Financial Problems",
+      "name_hi": "उपभोक्ता और वित्तीय समस्याएं",
+      "description_en": "Defective products, refunds, banking complaints, UPI fraud, insurance, loans, telecom",
+      "aliases": ["consumer"]
+    },
+    {
+      "code": "public_services",
+      "group": "H",
+      "name_en": "Public Services & Administration",
+      "name_hi": "सरकारी सेवाएं और प्रशासन",
+      "description_en": "Government delays, bribery complaints, RTI, public grievances, electricity, water, certificates",
+      "aliases": ["rti", "grievance", "legal_aid"]
+    },
+    {
+      "code": "health_welfare",
+      "group": "I",
+      "name_en": "Health & Social Welfare",
+      "name_hi": "स्वास्थ्य और सामाजिक कल्याण",
+      "description_en": "Government healthcare, PM-JAY health insurance, hospital complaints, UDID disability benefits",
+      "aliases": []
+    },
+    {
+      "code": "general_other",
+      "group": "J",
+      "name_en": "Other Everyday Problems",
+      "name_hi": "अन्य दैनिक समस्याएं",
+      "description_en": "Open-ended problems analyzed transparently with human-assistance referrals when unverified",
+      "aliases": []
+    }
+  ],
+  "legacy_aliases": [
+    { "code": "pension", "maps_to": "schemes_benefits" },
+    { "code": "women_safety", "maps_to": "family_safety" },
+    { "code": "consumer", "maps_to": "consumer_finance" },
+    { "code": "police", "maps_to": "police_criminal" },
+    { "code": "rti", "maps_to": "public_services" },
+    { "code": "legal_aid", "maps_to": "public_services" },
+    { "code": "grievance", "maps_to": "public_services" }
+  ]
+}

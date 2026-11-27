@@ -1,0 +1,25 @@
+{
+  "expansion_instructions": "To add verified support for a new state: (1) create legal-knowledge/sources/<state_slug>.json with verified metadata, (2) add verified contacts in legal-knowledge/directory/contacts.json, and (3) set verified: true below.",
+  "jurisdictions": [
+    {
+      "code": "IN-CENTRAL",
+      "slug": "central",
+      "level": "central",
+      "name_en": "Central Government (All India)",
+      "name_hi": "केंद्र सरकार (संपूर्ण भारत)",
+      "verified": true,
+      "source_file": "central.json"
+    },
+    {
+      "code": "IN-UP",
+      "slug": "uttar_pradesh",
+      "level": "state",
+      "name_en": "Uttar Pradesh",
+      "name_hi": "उत्तर प्रदेश",
+      "verified": true,
+      "priority_districts": ["Lucknow"],
+      "source_file": "uttar_pradesh.json",
+      "district_codes": ["IN-UP-LKO"]
+    }
+  ]
+}

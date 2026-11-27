@@ -1,0 +1,35 @@
+# Haq (हक़) — Prompt 3 Deep Audit & Bug Fix Report
+
+**Date:** 2026-11-23  
+**Repository:** `c:\Users\mridu\Documents\hack\hackathon--md` (branch `mridul`)  
+**Scope:** Static audit, runtime defect reproduction, security/privacy boundary review, knowledge-base integrity check, and verified fixes across backend and frontend.
+
+---
+
+## 1. Bugs Identified & Fixed
+
+| ID | Component & File | Root Cause | Fix Applied & Verified |
+|---|---|---|---|
+| **BUG-01** | Language switch override (`backend/src/understanding/engine.js`, `backend/src/workflows/orchestrator.js`, `frontend/src/App.tsx`) | Toggling UI language sent `actionIntent: 'add_detail'`, and `detectLanguage()` overrode explicit English `language: 'en'` whenever the original message contained Hindi/Hinglish. | Added `actionIntent: 'translate'` end-to-end and `forcePreferred` flag on `detectLanguage()` when `actionIntent` is `translate`, `simpler`, or `summarize`. |
+| **BUG-02** | Generic state clarification (`backend/src/understanding/engine.js`) | Clicking `"Another State (outside UP)"` passed through without matching any specific non-UP state pattern, keeping `jurisdiction.level` as `'unknown'`. | Added explicit generic outside-UP matcher (`another state`, `outside up`, `other state`, `अन्य राज्य`, `यूपी से बाहर`) in `resolveJurisdiction()` returning `unverified` (`verified: false`). |
+| **BUG-03** | PII redactor ordering (`backend/src/privacy/redactor.js`) | 12-digit generic Aadhaar regex ran before `bank_account`, causing `account no 123456789012` to be tagged as `aadhaar` instead of `bank_account`. | Reordered `otp` and `bank_account` rules before `aadhaar`. |
+| **BUG-04** | Incomplete PII & Hindi name redaction (`backend/src/privacy/redactor.js`) | Missing coverage for email addresses, spaced `+91` phone numbers, PIN-coded street addresses, and Devanagari `"मेरा नाम ..."` (due to ASCII `\b` boundary failing before Devanagari script). | Added `email`, spaced `phone`, PIN-coded `address`, and boundary-safe Latin/Devanagari `person_name` patterns (`(?<=[\s,.;:])`), stopping cleanly before Hindi auxiliaries (`है`, `हूँ`, `हैं`). |
+| **BUG-05** | Non-UP emergency contacts (`backend/src/workflows/orchestrator.js`, `backend/src/safety/router.js`) | Immediate danger handler hardcoded UP-specific `1090` regardless of stated location (e.g., Patna/Bihar) and Hinglish `jaan se maarne` missed due to trailing `\b`. | Derived `emergencyJurisdiction` via `resolveJurisdiction(...)` so `1090` appears only for UP/unrecognized state (excluding non-UP states), and expanded `jaan se maar(?:ne\|na\|ega\|unga\|ta\|ti)?`. |
+| **BUG-06** | Domestic violence safety strip loss on follow-ups (`backend/src/workflows/orchestrator.js`) | Short follow-up queries like `"Please explain step 1"` lacked violence keywords, dropping the `safety_strip` (`112`/`181`/`1090`). | Merged `historySafetyRisk` across `sessionContext` so non-immediate safety strips persist through follow-up turns. |
+| **BUG-07** | Live Gemini `validation_warnings` (`backend/src/workflows/orchestrator.js`, `backend/src/ai/gemini.js`) | Curated fallback source IDs could sit outside initial `limit: 18` retrieval results, and Gemini occasionally placed `DIR-*` directory IDs inside `source_ids`. | Added `mergeVerifiedJurisdictionSources()` to retain valid jurisdiction-approved `SRC-*` IDs before validation, and explicitly instructed Gemini to cite only `SRC-*` (never `DIR-*`). |
+| **BUG-08** | Smart Directory search & badges (`backend/src/rag/store.js`, `frontend/src/components/DirectoryView.tsx`) | Directory search omitted `source_name` and `jurisdiction_code`, and lacked `service_type` tags (`helpline`, `portal`, `office`, `info`). | Extended `getDirectory()` search fields and added deterministic `classifyServiceType()` plus `DirectoryView` badges, domain/level filters, and empty-hour omission. |
+| **BUG-09** | Missing `DraftModal` resilience & fields (`frontend/src/components/DraftModal.tsx`) | Failed `/api/v1/draft` fetch stayed silent, non-HTTPS clipboard threw unhandled rejection, manual edits were overwritten without warning, and `employerName`/`departmentName` were not forwarded. | Added `error` banner + retry, `Escape`/backdrop close, `execCommand('copy')` fallback, manual-edit overwrite confirmation, and forwarded `employerName` + `departmentName`. |
+| **BUG-10** | Speech & lifecycle cleanup (`frontend/src/components/IntakeBar.tsx`, `frontend/src/components/GuidanceView.tsx`) | `IntakeBar` did not stop mic recognition on unmount or reset on `Clear`; `GuidanceView` lacked TTS pause/resume and unmount cleanup; hardcoded badge colors failed High Contrast mode. | Added unmount & `resetKey` cleanup on `IntakeBar`, Play/Pause/Resume/Stop TTS + reset on `GuidanceView`, and semantic high-contrast CSS variables (`--haq-badge-*`, `--haq-primary-*`). |
+| **BUG-11** | Network timeout, abort & offline handling (`frontend/src/api/client.ts`, `frontend/src/App.tsx`) | `fetch` had no timeout or cancellation, and offline status was only shown after failure. | Added `30s` `fetchWithTimeout()`, `AbortController` request cancellation on overlapping submits/unmount, and live `online`/`offline` banner. |
+| **BUG-12** | Gemini failover JSON parsing & usage accounting (`backend/src/ai/gemini.js`, `backend/src/config.js`) | `GEMINI_FALLBACK_MODEL` env override was unused, prose-wrapped JSON threw immediately, and `recordUsage()` incremented before `JSON.parse`. | Wired `config.geminiFallbackModel`, exported `safeParseModelJson()` with code-fence/brace extraction, and moved `recordUsage()` after successful parse. |
+| **BUG-13** | Malformed JSON returning HTTP 500 (`backend/server.js`) | Express `SyntaxError` on malformed `application/json` fell into generic `500` error middleware. | Returned HTTP `400` `{ error: 'Invalid JSON request body' }` for `err.type === 'entity.parse.failed'`. |
+| **BUG-14** | PostgreSQL pool idle error handling (`backend/src/rag/store.js`) | `pg.Pool` lacked an `error` event listener for dropped/idle connections. | Added `pgPool.on('error', ...)` logging non-PII message only. |
+
+---
+
+## 2. Security, Privacy & Knowledge-Base Audit
+
+- **Secrets Isolation:** `.env` verified gitignored (`git check-ignore .env` -> `.env`). Scanning `frontend/dist/assets/*` for `GEMINI_API_KEY`, `AIza`, `AQ.Ab8`, and `DATABASE_URL` returned **0 matches**.
+- **Stateless AI Execution:** Gemini Interactions API calls pass `store: false`. Express access logs output only `METHOD PATH -> STATUS (DURATIONms)` (suppressed when `HAQ_DISABLE_LIVE_AI=true`).
+- **Browser-Local Data Boundaries:** Case tracker, timelines, checklists, and reminders stay exclusively in browser `localStorage` (with in-memory fallback when blocked) — never written to any Haq server database. Settings and My Cases explicitly disclose that browser storage is not hardware-encrypted and provide a confirmed **Delete All Local Data** button (`clearAllHaqLocalData()`).
+- **Knowledge Base Integrity:** `41` legal sources (`27` Central + `14` UP/Lucknow) and `29` directory contacts verified intact; `halo.py` remained untouched (`0` bytes).

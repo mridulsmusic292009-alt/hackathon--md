@@ -1,0 +1,290 @@
+import type {
+  CaseChecklistStateItem,
+  CaseReminder,
+  CaseStatus,
+  ChecklistItem,
+  CitizenCase,
+  GuidanceResponse,
+  GuidedIntakeContext,
+  TimelineEntry,
+  UILanguage,
+} from '../types';
+import { readLocalJson, writeLocalJson } from './localStore';
+
+const CASES_KEY = 'cases:v1';
+const STANDALONE_CHECKLIST_KEY = 'checklist:standalone:v1';
+const RECENT_DIR_KEY = 'directory:recent:v1';
+
+function makeId(prefix: string): string {
+  return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
+}
+
+export function todayIsoDate(): string {
+  return new Date().toISOString().slice(0, 10);
+}
+
+export function listCases(): CitizenCase[] {
+  const items = readLocalJson<CitizenCase[]>(CASES_KEY, []);
+  return Array.isArray(items) ? items : [];
+}
+
+function saveCases(cases: CitizenCase[]): CitizenCase[] {
+  writeLocalJson(CASES_KEY, cases);
+  return cases;
+}
+
+export function toCaseChecklistItems(items: ChecklistItem[] = []): CaseChecklistStateItem[] {
+  return items.map((item) => ({
+    id: item.id,
+    label: item.label,
+    why_needed: item.why_needed,
+    requirement_level: item.requirement_level,
+    where_to_get: item.where_to_get,
+    source_ids: item.source_ids || [],
+    status: 'unavailable',
+    obtained_from: '',
+  }));
+}
+
+export function createCaseFromGuidance(
+  guidance: GuidanceResponse,
+  opts?: {
+    title?: string;
+    intake_context?: GuidedIntakeContext;
+    language?: UILanguage;
+  }
+): CitizenCase {
+  const now = new Date().toISOString();
+  const today = todayIsoDate();
+  const domains = (guidance.detected_issues || []).map((i) => i.domain).filter(Boolean);
+  const subIssues = (guidance.detected_issues || []).map((i) => i.sub_issue || '').filter(Boolean);
+
+  const initialTimeline: TimelineEntry[] = (guidance.workflow_steps || []).map((step) => ({
+    id: makeId('step'),
+    title: `${step.step}. ${step.title}`,
+    date: today,
+    department: step.where,
+    notes: step.action,
+    completed: false,
+    provenance: guidance.sources && guidance.sources.length > 0 ? 'official_source_verified' : 'haq_guidance',
+    source_ids: step.source_ids || [],
+  }));
+
+  const newCase: CitizenCase = {
+    id: makeId('case'),
+    title: opts?.title?.trim() || guidance.problem_summary.slice(0, 90) || 'Citizen Guidance Case',
+    summary: guidance.problem_summary,
+    domains,
+    sub_issues: subIssues,
+    jurisdiction_state: guidance.jurisdiction?.state || null,
+    jurisdiction_district: guidance.jurisdiction?.district || null,
+    jurisdiction_verified: Boolean(guidance.jurisdiction?.verified),
+    language: opts?.language || (guidance.language === 'en' ? 'en' : 'hi'),
+    status: guidance.workflow_steps?.length ? 'action_required' : 'understanding',
+    recommended_route_label: guidance.recommended_route?.label,
+    created_at: now,
+    updated_at: now,
+    intake_context: opts?.intake_context,
+    guidance_snapshot: guidance,
+    timeline: initialTimeline,
+    checklist: toCaseChecklistItems(guidance.document_checklist || []),
+    reminders: [],
+  };
+
+  const next = [newCase, ...listCases()];
+  saveCases(next);
+  return newCase;
+}
+
+export function createBlankCase(params: {
+  title: string;
+  summary: string;
+  language: UILanguage;
+  state?: string | null;
+  district?: string | null;
+}): CitizenCase {
+  const now = new Date().toISOString();
+  const newCase: CitizenCase = {
+    id: makeId('case'),
+    title: params.title.trim(),
+    summary: params.summary.trim(),
+    domains: [],
+    sub_issues: [],
+    jurisdiction_state: params.state || null,
+    jurisdiction_district: params.district || null,
+    jurisdiction_verified: false,
+    language: params.language,
+    status: 'new',
+    created_at: now,
+    updated_at: now,
+    timeline: [
+      {
+        id: makeId('step'),
+        title: params.language === 'hi' ? 'मामला बनाया गया' : 'Case created',
+        date: todayIsoDate(),
+        notes: params.summary.trim(),
+        completed: true,
+        provenance: 'citizen_entry',
+      },
+    ],
+    checklist: [],
+    reminders: [],
+  };
+  saveCases([newCase, ...listCases()]);
+  return newCase;
+}
+
+function mapCase(caseId: string, updater: (c: CitizenCase) => CitizenCase): CitizenCase[] {
+  const now = new Date().toISOString();
+  const next = listCases().map((c) => (c.id === caseId ? { ...updater(c), updated_at: now } : c));
+  return saveCases(next);
+}
+
+export function updateCaseStatus(caseId: string, status: CaseStatus): CitizenCase[] {
+  return mapCase(caseId, (c) => ({ ...c, status }));
+}
+
+export function updateCaseDetails(
+  caseId: string,
+  patch: Partial<Pick<CitizenCase, 'title' | 'summary' | 'status' | 'jurisdiction_state' | 'jurisdiction_district'>>
+): CitizenCase[] {
+  return mapCase(caseId, (c) => ({ ...c, ...patch }));
+}
+
+export function deleteCase(caseId: string): CitizenCase[] {
+  const next = listCases().filter((c) => c.id !== caseId);
+  return saveCases(next);
+}
+
+export function addTimelineStep(caseId: string, entry: Omit<TimelineEntry, 'id'>): CitizenCase[] {
+  return mapCase(caseId, (c) => ({
+    ...c,
+    timeline: [...c.timeline, { ...entry, id: makeId('tl') }],
+  }));
+}
+
+export function updateTimelineStep(
+  caseId: string,
+  entryId: string,
+  patch: Partial<TimelineEntry>
+): CitizenCase[] {
+  return mapCase(caseId, (c) => ({
+    ...c,
+    timeline: c.timeline.map((t) => (t.id === entryId ? { ...t, ...patch } : t)),
+  }));
+}
+
+export function deleteTimelineStep(caseId: string, entryId: string): CitizenCase[] {
+  return mapCase(caseId, (c) => ({
+    ...c,
+    timeline: c.timeline.filter((t) => t.id !== entryId),
+  }));
+}
+
+export function upsertChecklistItem(caseId: string, item: CaseChecklistStateItem): CitizenCase[] {
+  return mapCase(caseId, (c) => {
+    const exists = c.checklist.some((x) => x.id === item.id);
+    const checklist = exists
+      ? c.checklist.map((x) => (x.id === item.id ? item : x))
+      : [...c.checklist, item];
+    return { ...c, checklist };
+  });
+}
+
+export function updateChecklistItem(
+  caseId: string,
+  itemId: string,
+  patch: Partial<CaseChecklistStateItem>
+): CitizenCase[] {
+  return mapCase(caseId, (c) => ({
+    ...c,
+    checklist: c.checklist.map((x) => (x.id === itemId ? { ...x, ...patch } : x)),
+  }));
+}
+
+export function removeChecklistItem(caseId: string, itemId: string): CitizenCase[] {
+  return mapCase(caseId, (c) => ({
+    ...c,
+    checklist: c.checklist.filter((x) => x.id !== itemId),
+  }));
+}
+
+export function addReminder(caseId: string, reminder: Omit<CaseReminder, 'id' | 'case_id'>): CitizenCase[] {
+  return mapCase(caseId, (c) => ({
+    ...c,
+    reminders: [...c.reminders, { ...reminder, id: makeId('rem'), case_id: caseId }],
+  }));
+}
+
+export function updateReminder(
+  caseId: string,
+  reminderId: string,
+  patch: Partial<CaseReminder>
+): CitizenCase[] {
+  return mapCase(caseId, (c) => ({
+    ...c,
+    reminders: c.reminders.map((r) => (r.id === reminderId ? { ...r, ...patch } : r)),
+  }));
+}
+
+export function deleteReminder(caseId: string, reminderId: string): CitizenCase[] {
+  return mapCase(caseId, (c) => ({
+    ...c,
+    reminders: c.reminders.filter((r) => r.id !== reminderId),
+  }));
+}
+
+export function getDueRemindersSummary(cases: CitizenCase[], todayIso = todayIsoDate()) {
+  const items: Array<
+    CaseReminder & {
+      case_title: string;
+      is_overdue: boolean;
+      is_today: boolean;
+    }
+  > = [];
+  let dueToday = 0;
+  let overdue = 0;
+  let upcoming = 0;
+
+  for (const c of cases) {
+    if (c.status === 'archived') continue;
+    for (const r of c.reminders || []) {
+      if (r.completed) continue;
+      const isOverdue = Boolean(r.due_date && r.due_date < todayIso);
+      const isToday = Boolean(r.due_date && r.due_date === todayIso);
+      if (isOverdue) overdue += 1;
+      else if (isToday) dueToday += 1;
+      else upcoming += 1;
+      items.push({
+        ...r,
+        case_title: c.title,
+        is_overdue: isOverdue,
+        is_today: isToday,
+      });
+    }
+  }
+
+  items.sort((a, b) => a.due_date.localeCompare(b.due_date));
+  return { dueToday, overdue, upcoming, activeCount: overdue + dueToday, items };
+}
+
+export function loadStandaloneChecklist(): CaseChecklistStateItem[] {
+  const items = readLocalJson<CaseChecklistStateItem[]>(STANDALONE_CHECKLIST_KEY, []);
+  return Array.isArray(items) ? items : [];
+}
+
+export function saveStandaloneChecklist(items: CaseChecklistStateItem[]): void {
+  writeLocalJson(STANDALONE_CHECKLIST_KEY, items);
+}
+
+export function getRecentDirectoryIds(): string[] {
+  const ids = readLocalJson<string[]>(RECENT_DIR_KEY, []);
+  return Array.isArray(ids) ? ids : [];
+}
+
+export function recordRecentDirectoryId(id: string): string[] {
+  const existing = getRecentDirectoryIds().filter((x) => x !== id);
+  const next = [id, ...existing].slice(0, 6);
+  writeLocalJson(RECENT_DIR_KEY, next);
+  return next;
+}

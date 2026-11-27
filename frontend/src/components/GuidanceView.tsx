@@ -1,0 +1,1401 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  AlertCircle,
+  AlertTriangle,
+  BookOpen,
+  BookmarkPlus,
+  Check,
+  CheckCircle2,
+  ClipboardList,
+  Clock,
+  Copy,
+  Cpu,
+  ExternalLink,
+  FileText,
+  Info,
+  Languages,
+  Layers,
+  ListChecks,
+  MessageCircle,
+  MessageSquareQuote,
+  Pause,
+  PhoneCall,
+  Play,
+  Scale,
+  Send,
+  Shield,
+  ShieldAlert,
+  ShieldCheck,
+  Sparkles,
+  Volume2,
+  VolumeX,
+} from 'lucide-react';
+import { webSpeechAdapter } from '../speech/adapter';
+import type { ActionIntent, GuidanceResponse, ResponseMode, UILanguage } from '../types';
+import {
+  AlertBanner,
+  Button,
+  Card,
+  FormField,
+  InfoPanel,
+  Input,
+  LoadingSkeleton,
+  SourceRefTag,
+  StatusBadge,
+  SuccessBanner,
+  Tabs,
+  Tooltip,
+} from './ui';
+
+interface Props {
+  data: GuidanceResponse;
+  lang: UILanguage;
+  loading: boolean;
+  responseMode: ResponseMode;
+  onChangeResponseMode: (mode: ResponseMode) => void;
+  onOpenDraft: (draftType: string) => void;
+  onFollowUp: (message: string, intent: ActionIntent) => void;
+  onSaveToCases?: () => void;
+  savedCaseId?: string | null;
+  onOpenChecklist?: () => void;
+}
+
+const DRAFT_LABELS: Record<string, { hi: string; en: string }> = {
+  up_pension_grievance: { hi: 'यूपी पेंशन शिकायत ड्राफ्ट', en: 'Draft UP Pension Grievance' },
+  up_rti_status: { hi: 'यूपी RTI आवेदन ड्राफ्ट', en: 'Draft UP RTI Request' },
+  central_cpgrams_grievance: { hi: 'CPGRAMS शिकायत ड्राफ्ट', en: 'Draft CPGRAMS Grievance' },
+  central_rti_status: { hi: 'केंद्रीय RTI ड्राफ्ट', en: 'Draft Central RTI Request' },
+  consumer_complaint_nch: { hi: 'उपभोक्ता शिकायत ड्राफ्ट', en: 'Draft Consumer Complaint' },
+  police_complaint_draft: { hi: 'पुलिस सूचना / शिकायत ड्राफ्ट', en: 'Draft Police Report' },
+  labour_unpaid_wages_complaint: {
+    hi: 'बकाया वेतन व नौकरी सुरक्षा ड्राफ्ट',
+    en: 'Draft Labour Wage Complaint',
+  },
+  scholarship_delay_application: {
+    hi: 'छात्रवृत्ति देरी निवेदन ड्राफ्ट',
+    en: 'Draft Scholarship Representation',
+  },
+  departmental_representation: {
+    hi: 'विभागीय आवेदन / शिकायत ड्राफ्ट',
+    en: 'Draft Department Application',
+  },
+  bank_upi_fraud_dispute: { hi: 'बैंक / UPI ठगी विवाद ड्राफ्ट', en: 'Draft Bank / UPI Dispute' },
+};
+
+const RESPONSE_MODES: Array<{ id: ResponseMode; hi: string; en: string }> = [
+  { id: 'simple', hi: 'सरल भाषा', en: 'Simple Explanation' },
+  { id: 'detailed', hi: 'विस्तृत मार्गदर्शन', en: 'Detailed Guidance' },
+  { id: 'quick_action', hi: 'त्वरित कदम', en: 'Quick Action Plan' },
+];
+
+const FOLLOW_UP_MODE_LABELS: Record<string, { hi: string; en: string }> = {
+  simpler: { hi: 'सरल किया गया उत्तर', en: 'Simplified view' },
+  summarize: { hi: 'संक्षिप्त योजना', en: 'Summary view' },
+  translate: { hi: 'अनुवादित उत्तर', en: 'Translated view' },
+  explain_step: { hi: 'कदम का स्पष्टीकरण', en: 'Step explanation' },
+  correct: { hi: 'संशोधित जानकारी', en: 'Updated details' },
+  add_detail: { hi: 'जोड़ा गया विवरण', en: 'Detail added' },
+};
+
+function safeHttpUrl(url?: string | null): string | undefined {
+  if (!url) return undefined;
+  const trimmed = url.trim();
+  return /^(https?:)\/\//i.test(trimmed) ? trimmed : undefined;
+}
+
+export function GuidanceView({
+  data,
+  lang,
+  loading,
+  responseMode,
+  onChangeResponseMode,
+  onOpenDraft,
+  onFollowUp,
+  onSaveToCases,
+  savedCaseId,
+  onOpenChecklist,
+}: Props) {
+  const isHi = lang === 'hi';
+  const [speaking, setSpeaking] = useState(false);
+  const [paused, setPaused] = useState(false);
+  const [followUpText, setFollowUpText] = useState('');
+  const [followUpError, setFollowUpError] = useState<string | null>(null);
+  const [showSaveSuccess, setShowSaveSuccess] = useState(false);
+  const [copyFeedback, setCopyFeedback] = useState<{
+    step: number;
+    ok: boolean;
+    message: string;
+  } | null>(null);
+
+  const saveClickedRef = useRef(false);
+  const prevSavedCaseIdRef = useRef<string | null | undefined>(savedCaseId);
+  const pendingFollowUpClearRef = useRef(false);
+  const submittedDataRef = useRef<GuidanceResponse>(data);
+  const prevDataRef = useRef<GuidanceResponse>(data);
+  const wasLoadingRef = useRef(loading);
+  const copyTimerRef = useRef<number | null>(null);
+
+  const sourceMap = useMemo(
+    () => new Map(data.sources.map((src) => [src.id, src])),
+    [data.sources]
+  );
+
+  const deduplicatedNotes = useMemo(() => {
+    const seen = new Set<string>();
+    const notes: string[] = [];
+    const candidates = [
+      ...(data.uncertainty_notes ?? []),
+      ...(data.jurisdiction.note ? [data.jurisdiction.note] : []),
+    ];
+    for (const raw of candidates) {
+      const cleaned = raw.trim();
+      if (!cleaned) continue;
+      const key = cleaned.toLowerCase();
+      if (!seen.has(key)) {
+        seen.add(key);
+        notes.push(cleaned);
+      }
+    }
+    return notes;
+  }, [data.uncertainty_notes, data.jurisdiction.note]);
+
+  // Reset voice synthesis on data change / unmount, and clear follow-up only after successful update
+  useEffect(() => {
+    webSpeechAdapter.stopSpeaking();
+    setSpeaking(false);
+    setPaused(false);
+    setCopyFeedback(null);
+
+    if (prevDataRef.current !== data) {
+      if (pendingFollowUpClearRef.current) {
+        pendingFollowUpClearRef.current = false;
+        setFollowUpText('');
+        setFollowUpError(null);
+      }
+      prevDataRef.current = data;
+    }
+
+    return () => {
+      webSpeechAdapter.stopSpeaking();
+    };
+  }, [data]);
+
+  // Preserve typed follow-up text when a request fails and loading ends without data changing
+  useEffect(() => {
+    if (wasLoadingRef.current && !loading && pendingFollowUpClearRef.current) {
+      if (submittedDataRef.current === data) {
+        pendingFollowUpClearRef.current = false;
+      }
+    }
+    wasLoadingRef.current = loading;
+  }, [loading, data]);
+
+  // Surface SuccessBanner when savedCaseId transitions after clicking Save
+  useEffect(() => {
+    if (
+      saveClickedRef.current &&
+      savedCaseId &&
+      savedCaseId !== prevSavedCaseIdRef.current
+    ) {
+      setShowSaveSuccess(true);
+      saveClickedRef.current = false;
+    }
+    if (!savedCaseId) {
+      setShowSaveSuccess(false);
+    }
+    prevSavedCaseIdRef.current = savedCaseId;
+  }, [savedCaseId]);
+
+  // Cleanup clipboard feedback timeout on unmount
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+        copyTimerRef.current = null;
+      }
+    };
+  }, []);
+
+  function handleStartOrStopSpeech() {
+    if (speaking) {
+      webSpeechAdapter.stopSpeaking();
+      setSpeaking(false);
+      setPaused(false);
+      return;
+    }
+
+    const speechParts: string[] = [];
+    if (data.safety_strip?.message) {
+      speechParts.push(data.safety_strip.message);
+    }
+    if (data.safety_alert?.message) {
+      speechParts.push(data.safety_alert.message);
+    }
+    speechParts.push(
+      data.problem_summary,
+      data.what_this_means,
+      data.what_to_do_first,
+      ...data.workflow_steps.map((s) => `${s.step}. ${s.title}. ${s.action}`)
+    );
+
+    const summaryText = speechParts.filter(Boolean).join('. ');
+    setSpeaking(true);
+    setPaused(false);
+    webSpeechAdapter.speak(summaryText, data.language === 'en' ? 'en-IN' : 'hi-IN', () => {
+      setSpeaking(false);
+      setPaused(false);
+    });
+  }
+
+  function handleTogglePause() {
+    if (!speaking) return;
+    if (paused) {
+      webSpeechAdapter.resumeSpeaking();
+      setPaused(false);
+    } else {
+      webSpeechAdapter.pauseSpeaking();
+      setPaused(true);
+    }
+  }
+
+  function handleSaveClick() {
+    if (!onSaveToCases || savedCaseId) return;
+    saveClickedRef.current = true;
+    onSaveToCases();
+  }
+
+  function handleFollowUpSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    const trimmed = followUpText.trim();
+    if (trimmed.length < 2) {
+      setFollowUpError(
+        isHi
+          ? 'कृपया आगे का सवाल पूछने के लिए कम से कम 2 अक्षर लिखें।'
+          : 'Please enter at least 2 characters for your follow-up question.'
+      );
+      return;
+    }
+    if (loading) return;
+    setFollowUpError(null);
+    submittedDataRef.current = data;
+    pendingFollowUpClearRef.current = true;
+    onFollowUp(trimmed, 'explain_step');
+  }
+
+  async function handleCopyScript(stepNumber: number, scriptText: string) {
+    if (copyTimerRef.current !== null) {
+      window.clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = null;
+    }
+
+    let copied = false;
+    try {
+      if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(scriptText);
+        copied = true;
+      }
+    } catch {
+      copied = false;
+    }
+
+    if (!copied && typeof document !== 'undefined') {
+      const prevFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      const ta = document.createElement('textarea');
+      try {
+        ta.value = scriptText;
+        ta.setAttribute('readonly', '');
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        copied = document.execCommand('copy');
+      } catch {
+        copied = false;
+      } finally {
+        if (ta.parentNode) ta.parentNode.removeChild(ta);
+        if (prevFocus && document.contains(prevFocus)) prevFocus.focus();
+      }
+    }
+
+    setCopyFeedback({
+      step: stepNumber,
+      ok: copied,
+      message: copied
+        ? isHi
+          ? 'कॉपी हो गया'
+          : 'Copied'
+        : isHi
+          ? 'कॉपी नहीं हो सका — कृपया टेक्स्ट चुनकर कॉपी करें।'
+          : 'Copy failed — select text manually.',
+    });
+
+    copyTimerRef.current = window.setTimeout(() => {
+      setCopyFeedback(null);
+      copyTimerRef.current = null;
+    }, 4000);
+  }
+
+  function renderSourceTags(sourceIds: string[] | undefined) {
+    const ids = (sourceIds ?? []).filter(Boolean);
+    if (ids.length === 0) {
+      return (
+        <StatusBadge
+          size="sm"
+          tone="neutral"
+          icon={<Info className="h-4 w-4" strokeWidth={1.85} />}
+          label={isHi ? 'व्यावहारिक मार्गदर्शन' : 'Practical guidance'}
+        />
+      );
+    }
+    return ids.map((id) => {
+      const src = sourceMap.get(id);
+      return (
+        <SourceRefTag
+          key={id}
+          sourceId={id}
+          label={src ? src.title : id}
+          href={safeHttpUrl(src?.official_url)}
+          verified={Boolean(src)}
+        />
+      );
+    });
+  }
+
+  const docCount = data.document_checklist?.length ?? 0;
+  const synthesisSupported = webSpeechAdapter.isSynthesisSupported();
+  const hasLangMismatch =
+    (isHi && data.language === 'en') || (!isHi && data.language !== 'en');
+
+  const jurisdictionLabel = data.jurisdiction.verified
+    ? data.jurisdiction.state === 'uttar_pradesh'
+      ? isHi
+        ? `सत्यापित क्षेत्र: उत्तर प्रदेश (${data.jurisdiction.district || 'लखनऊ'})`
+        : `Verified: Uttar Pradesh (${data.jurisdiction.district || 'Lucknow'})`
+      : isHi
+        ? 'सत्यापित क्षेत्र: केंद्र सरकार (भारत)'
+        : 'Verified: Central Government (India)'
+    : isHi
+      ? `असत्यापित राज्य: ${data.jurisdiction.state || 'अन्य'}`
+      : `Unverified State: ${data.jurisdiction.state || 'Other'}`;
+
+  const piiLabel =
+    data.redacted_pii_types && data.redacted_pii_types.length > 0
+      ? isHi
+        ? `निजी विवरण हटाए गए: ${data.redacted_pii_types.join(', ')}`
+        : `PII redacted: ${data.redacted_pii_types.join(', ')}`
+      : isHi
+        ? 'निजी नंबर सुरक्षित रूप से हटाए गए'
+        : 'Sensitive IDs redacted for privacy';
+
+  const followUpBadgeLabel =
+    data.follow_up_mode && data.follow_up_mode !== 'new'
+      ? FOLLOW_UP_MODE_LABELS[data.follow_up_mode]?.[lang] ?? data.follow_up_mode
+      : null;
+
+  return (
+    <div className="space-y-5">
+      {/* Safety Strip (Immediate Help for Domestic Violence / Threats) */}
+      {data.safety_strip && (
+        <AlertBanner
+          tone="danger"
+          urgent
+          title={isHi ? 'तत्काल सुरक्षा सहायता' : 'Immediate Safety Support'}
+          icon={<ShieldAlert className="h-5 w-5 shrink-0" strokeWidth={1.85} />}
+          actions={
+            <>
+              {data.safety_strip.contacts
+                .filter((c) => Boolean(c.phone_number || safeHttpUrl(c.official_source_url)))
+                .map((c) => {
+                  const safeUrl = safeHttpUrl(c.official_source_url);
+                  return (
+                    <a
+                      key={c.id}
+                      href={c.phone_number ? `tel:${c.phone_number}` : safeUrl}
+                      className="inline-flex min-h-[44px] min-w-[44px] items-center gap-1.5 rounded-[var(--haq-radius-md)] border border-[var(--haq-danger)] bg-[var(--haq-danger)] px-3.5 py-2 text-sm font-bold text-[var(--haq-danger-ink)] tabular-nums transition-colors hover:bg-[var(--haq-danger-hover)]"
+                    >
+                      <PhoneCall className="h-4 w-4 shrink-0" strokeWidth={1.85} aria-hidden="true" />
+                      <span>{c.phone_number || (isHi ? 'सहायता' : 'Help')}</span>
+                    </a>
+                  );
+                })}
+              {!data.safety_strip.contacts.some((c) => c.phone_number === '112') && (
+                <a
+                  href="tel:112"
+                  className="inline-flex min-h-[44px] min-w-[44px] items-center gap-1.5 rounded-[var(--haq-radius-md)] border border-[var(--haq-danger)] bg-[var(--haq-danger)] px-3.5 py-2 text-sm font-bold text-[var(--haq-danger-ink)] tabular-nums transition-colors hover:bg-[var(--haq-danger-hover)]"
+                >
+                  <PhoneCall className="h-4 w-4 shrink-0" strokeWidth={1.85} aria-hidden="true" />
+                  <span>112</span>
+                </a>
+              )}
+            </>
+          }
+        >
+          <p className="font-semibold">{data.safety_strip.message}</p>
+        </AlertBanner>
+      )}
+
+      {/* Urgent Financial Fraud / Elder Support Alert Banner */}
+      {data.safety_alert && (
+        <AlertBanner
+          tone="warn"
+          urgent
+          title={isHi ? 'त्वरित कार्रवाई चेतावनी' : 'Urgent Action Alert'}
+          icon={<ShieldAlert className="h-5 w-5 shrink-0" strokeWidth={1.85} />}
+          actions={data.safety_alert.contacts
+            .filter((c) => Boolean(c.phone_number || safeHttpUrl(c.official_source_url)))
+            .map((c) => {
+              const safeUrl = safeHttpUrl(c.official_source_url);
+              return (
+                <a
+                  key={c.id}
+                  href={c.phone_number ? `tel:${c.phone_number}` : safeUrl}
+                  className="inline-flex min-h-[44px] min-w-[44px] items-center gap-1.5 rounded-[var(--haq-radius-md)] border border-[var(--haq-danger)] bg-[var(--haq-danger)] px-3.5 py-2 text-sm font-bold text-[var(--haq-danger-ink)] tabular-nums transition-colors hover:bg-[var(--haq-danger-hover)]"
+                >
+                  <PhoneCall className="h-4 w-4 shrink-0" strokeWidth={1.85} aria-hidden="true" />
+                  <span>{c.phone_number || (isHi ? 'सहायता' : 'Help')}</span>
+                </a>
+              );
+            })}
+        >
+          <p className="font-semibold">{data.safety_alert.message}</p>
+        </AlertBanner>
+      )}
+
+      {/* Top Status & Jurisdiction Notices */}
+      {data.status === 'unverified_jurisdiction' && (
+        <AlertBanner
+          tone="warn"
+          urgent={false}
+          title={
+            isHi
+              ? `${data.jurisdiction.state || 'इस राज्य'} के राज्य पोर्टल सत्यापित नहीं हैं`
+              : `State portals for ${data.jurisdiction.state || 'this state'} are not verified`
+          }
+          actions={
+            <a
+              href="tel:15100"
+              className="inline-flex min-h-[44px] min-w-[44px] items-center gap-1.5 rounded-[var(--haq-radius-md)] border border-[var(--haq-safe)] bg-[var(--haq-safe)] px-3.5 py-2 text-sm font-bold text-[var(--haq-safe-ink)] tabular-nums transition-colors hover:bg-[var(--haq-safe-hover)]"
+            >
+              <PhoneCall className="h-4 w-4 shrink-0" strokeWidth={1.85} aria-hidden="true" />
+              <span>{isHi ? 'मुफ्त कानूनी सहायता 15100' : 'Free Legal Aid 15100'}</span>
+            </a>
+          }
+        >
+          <p>
+            {isHi
+              ? `हक़ के डेटाबेस में अभी केवल केंद्र सरकार और उत्तर प्रदेश के राज्य पोर्टल सत्यापित हैं। इसलिए ${data.jurisdiction.state || 'इस राज्य'} के राज्य-स्तरीय पोर्टल या ड्राफ्ट यहाँ नहीं दिखाए गए हैं — नीचे केवल सत्यापित केंद्रीय / अखिल भारतीय विकल्प और DLSA (15100) कानूनी सहायता दी गई है।`
+              : `Haq currently verifies Central/All-India and Uttar Pradesh portals only. State-specific portals and state drafts for ${data.jurisdiction.state || 'your state'} are not verified here — only verified Central/All-India routes and DLSA (15100) legal aid are shown below.`}
+          </p>
+          {data.jurisdiction.note ? <p className="mt-1 font-semibold">{data.jurisdiction.note}</p> : null}
+        </AlertBanner>
+      )}
+
+      {data.status === 'insufficient_sources' && (
+        <AlertBanner
+          tone="info"
+          urgent={false}
+          title={
+            isHi
+              ? 'इस विषय के लिए सीमित सत्यापित स्रोत उपलब्ध हैं'
+              : 'Limited Verified Sources for This Specific Query'
+          }
+          actions={
+            <a
+              href="tel:15100"
+              className="inline-flex min-h-[44px] min-w-[44px] items-center gap-1.5 rounded-[var(--haq-radius-md)] border border-[var(--haq-safe)] bg-[var(--haq-safe)] px-3.5 py-2 text-sm font-bold text-[var(--haq-safe-ink)] tabular-nums transition-colors hover:bg-[var(--haq-safe-hover)]"
+            >
+              <PhoneCall className="h-4 w-4 shrink-0" strokeWidth={1.85} aria-hidden="true" />
+              <span>{isHi ? 'DLSA कानूनी सहायता 15100' : 'DLSA Legal Aid 15100'}</span>
+            </a>
+          }
+        >
+          <p>
+            {isHi
+              ? 'यह प्रश्न हक़ के पूर्व-सत्यापित विषय पैक के दायरे से बाहर है। नीचे सत्यापित सामान्य RTI, जन-शिकायत (CPGRAMS) और मुफ्त कानूनी सहायता (DLSA 15100) के रास्ते दिए गए हैं।'
+              : 'This query falls outside Haq’s pre-verified topic packs. Verified general RTI, public grievance (CPGRAMS), and Free Legal Aid (DLSA 15100) routes are provided below.'}
+          </p>
+        </AlertBanner>
+      )}
+
+      {/* Main Summary, Mode Controls & Epistemic Card */}
+      <Card as="article" padding="lg" className="space-y-4">
+        {/* Metadata StatusBadge Row + TTS Controls */}
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-2">
+            <StatusBadge
+              size="sm"
+              tone={data.jurisdiction.verified ? 'safe' : 'warn'}
+              icon={
+                data.jurisdiction.verified ? (
+                  <ShieldCheck className="h-4 w-4" strokeWidth={1.85} />
+                ) : (
+                  <AlertTriangle className="h-4 w-4" strokeWidth={1.85} />
+                )
+              }
+              label={jurisdictionLabel}
+            />
+            <StatusBadge
+              size="sm"
+              tone="neutral"
+              icon={<Cpu className="h-4 w-4" strokeWidth={1.85} />}
+              label={
+                data.mode === 'gemini_live'
+                  ? isHi
+                    ? 'Gemini AI + सत्यापित स्रोत'
+                    : 'Gemini AI + Verified Sources'
+                  : isHi
+                    ? 'स्थानीय सत्यापित ज्ञान-कोष'
+                    : 'Curated Local Verified Mode'
+              }
+            />
+            {data.pii_redacted && (
+              <StatusBadge
+                size="sm"
+                tone="info"
+                icon={<Shield className="h-4 w-4" strokeWidth={1.85} />}
+                label={piiLabel}
+              />
+            )}
+            {followUpBadgeLabel && (
+              <StatusBadge
+                size="sm"
+                tone="accent"
+                icon={<MessageCircle className="h-4 w-4" strokeWidth={1.85} />}
+                label={followUpBadgeLabel}
+              />
+            )}
+          </div>
+
+          {/* Voice Playback Controls */}
+          {synthesisSupported ? (
+            <div className="no-print flex flex-wrap items-center gap-2">
+              <Button
+                variant={speaking ? 'danger' : 'accent'}
+                size="md"
+                aria-pressed={speaking}
+                onClick={handleStartOrStopSpeech}
+                leftIcon={
+                  speaking ? (
+                    <VolumeX className="h-4 w-4" strokeWidth={1.85} />
+                  ) : (
+                    <Volume2 className="h-4 w-4" strokeWidth={1.85} />
+                  )
+                }
+              >
+                {speaking ? (isHi ? 'बंद करें' : 'Stop') : isHi ? 'सुनें' : 'Read Aloud'}
+              </Button>
+              {speaking && (
+                <Button
+                  variant="secondary"
+                  size="md"
+                  aria-pressed={paused}
+                  onClick={handleTogglePause}
+                  leftIcon={
+                    paused ? (
+                      <Play className="h-4 w-4" strokeWidth={1.85} />
+                    ) : (
+                      <Pause className="h-4 w-4" strokeWidth={1.85} />
+                    )
+                  }
+                >
+                  {paused ? (isHi ? 'फिर चलाएं' : 'Resume') : isHi ? 'रोकें' : 'Pause'}
+                </Button>
+              )}
+            </div>
+          ) : (
+            <p
+              role="status"
+              className="no-print inline-flex items-center gap-2 rounded-[var(--haq-radius-md)] border border-[var(--haq-border)] bg-[var(--haq-surface-muted)] px-3 py-2 text-xs font-medium text-[var(--haq-ink-muted)]"
+            >
+              <VolumeX className="h-4 w-4 shrink-0" strokeWidth={1.85} aria-hidden="true" />
+              <span>
+                {isHi
+                  ? 'इस ब्राउज़र में पढ़कर सुनाने की सुविधा उपलब्ध नहीं है।'
+                  : 'Voice playback (Read Aloud) is not supported in this browser.'}
+              </span>
+            </p>
+          )}
+        </div>
+
+        {/* Response Mode Tabs & Case / Checklist Workspace Actions */}
+        <div className="no-print flex flex-wrap items-center justify-between gap-3 border-y border-[var(--haq-border)] py-3">
+          <div
+            aria-busy={loading || undefined}
+            className={loading ? 'opacity-75 transition-opacity' : undefined}
+          >
+            <Tabs
+              ariaLabel={isHi ? 'उत्तर शैली चुनें' : 'Switch explanation depth'}
+              value={responseMode}
+              onChange={(next) => {
+                if (!loading && next !== responseMode) {
+                  onChangeResponseMode(next);
+                }
+              }}
+              items={RESPONSE_MODES.map((m) => ({
+                id: m.id,
+                label: isHi ? m.hi : m.en,
+              }))}
+            />
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {onSaveToCases && (
+              <Button
+                variant={savedCaseId ? 'safe' : 'secondary'}
+                size="md"
+                disabled={Boolean(savedCaseId)}
+                onClick={handleSaveClick}
+                leftIcon={
+                  savedCaseId ? (
+                    <Check className="h-4 w-4" strokeWidth={1.85} />
+                  ) : (
+                    <BookmarkPlus className="h-4 w-4" strokeWidth={1.85} />
+                  )
+                }
+              >
+                {savedCaseId
+                  ? isHi
+                    ? 'मेरे मामलों में सहेजा गया'
+                    : 'Saved in My Cases'
+                  : isHi
+                    ? 'मेरे मामलों में सहेजें'
+                    : 'Save to My Cases'}
+              </Button>
+            )}
+            {onOpenChecklist && (
+              <Button
+                variant="secondary"
+                size="md"
+                aria-label={isHi ? 'दस्तावेज़ सूची' : 'Checklist'}
+                onClick={onOpenChecklist}
+                leftIcon={<ClipboardList className="h-4 w-4" strokeWidth={1.85} />}
+              >
+                <span>{isHi ? 'दस्तावेज़ सूची' : 'Checklist'}</span>
+                {docCount > 0 ? (
+                  <span
+                    className="rounded-full bg-[var(--haq-surface-muted)] px-1.5 py-0.5 text-xs font-bold tabular-nums text-[var(--haq-ink)]"
+                    aria-hidden="true"
+                  >
+                    {docCount}
+                  </span>
+                ) : null}
+              </Button>
+            )}
+          </div>
+        </div>
+
+        {showSaveSuccess && savedCaseId && (
+          <div className="no-print">
+            <SuccessBanner
+              message={
+                isHi
+                  ? 'यह मार्गदर्शन आपके डिवाइस पर "मेरे मामले" में सहेजा गया है।'
+                  : 'Guidance saved locally to My Cases on this device.'
+              }
+              action={
+                onOpenChecklist ? (
+                  <Button variant="secondary" size="sm" onClick={onOpenChecklist}>
+                    {isHi ? 'दस्तावेज़ सूची खोलें' : 'Open Checklist'}
+                  </Button>
+                ) : undefined
+              }
+              onDismiss={() => setShowSaveSuccess(false)}
+              dismissLabel={isHi ? 'सफलता सूचना बंद करें' : 'Dismiss save notice'}
+            />
+          </div>
+        )}
+
+        {/* 1. Understanding Your Problem */}
+        <div className="space-y-1.5">
+          <h2 className="text-xl font-bold leading-snug text-[var(--haq-ink)]">
+            {isHi ? 'हक़ ने क्या समझा' : 'Understanding Your Problem'}
+          </h2>
+          <p className="max-w-[var(--haq-measure-prose)] text-base font-semibold leading-relaxed text-[var(--haq-ink)] sm:text-lg">
+            {data.problem_summary}
+          </p>
+        </div>
+
+        {/* Verification Summary Badges & Epistemic Hierarchy */}
+        {data.verification_summary && (
+          <div className="space-y-3">
+            <div className="flex flex-wrap items-center gap-2">
+              {data.verification_summary.badges.map((b) => (
+                <StatusBadge
+                  key={b.code}
+                  size="sm"
+                  tone={
+                    b.tone === 'verified'
+                      ? 'safe'
+                      : b.tone === 'warning' || b.tone === 'attention'
+                        ? 'warn'
+                        : 'info'
+                  }
+                  icon={<ShieldCheck className="h-4 w-4" strokeWidth={1.85} />}
+                  label={b.label}
+                />
+              ))}
+            </div>
+
+            <InfoPanel
+              collapsible
+              defaultOpen={data.status !== 'guidance_ready'}
+              tone="info"
+              headingLevel="h3"
+              icon={<ShieldCheck className="h-5 w-5 text-[var(--haq-info)]" strokeWidth={1.85} />}
+              title={
+                isHi
+                  ? 'क्या सत्यापित है और क्या स्थानीय स्तर पर जांचें'
+                  : 'What is verified vs. check locally'
+              }
+            >
+              <dl className="grid gap-3 sm:grid-cols-2">
+                <div className="rounded-[var(--haq-radius-md)] border border-[var(--haq-safe-border)] bg-[var(--haq-safe-surface)] p-3 text-[var(--haq-safe-surface-ink)]">
+                  <dt className="text-xs font-bold uppercase tracking-wide">
+                    {isHi ? 'आधिकारिक स्रोतों से सत्यापित' : 'Verified from official sources'}
+                  </dt>
+                  <dd className="mt-1 text-sm leading-relaxed">
+                    {data.verification_summary.epistemic_breakdown.known}
+                  </dd>
+                </div>
+                <div className="rounded-[var(--haq-radius-md)] border border-[var(--haq-info-border)] bg-[var(--haq-info-surface)] p-3 text-[var(--haq-info-surface-ink)]">
+                  <dt className="text-xs font-bold uppercase tracking-wide">
+                    {isHi ? 'आपके तथ्यों पर निर्भर' : 'Depends on your facts'}
+                  </dt>
+                  <dd className="mt-1 text-sm leading-relaxed">
+                    {data.verification_summary.epistemic_breakdown.depends_on_facts}
+                  </dd>
+                </div>
+                <div className="rounded-[var(--haq-radius-md)] border border-[var(--haq-warn-border)] bg-[var(--haq-warn-surface)] p-3 text-[var(--haq-warn-surface-ink)]">
+                  <dt className="flex items-center justify-between gap-2 text-xs font-bold">
+                    <span className="uppercase tracking-wide">
+                      {isHi
+                        ? 'स्थानीय / पोर्टल सत्यापन आवश्यक'
+                        : 'Needs local / portal verification'}
+                    </span>
+                    <Tooltip
+                      triggerLabel={
+                        isHi ? 'स्थानीय सत्यापन का अर्थ' : 'Why local verification matters'
+                      }
+                      content={
+                        isHi
+                          ? 'कार्यालय का पता, विंडो नंबर, समय और ताज़ा ऑनलाइन फॉर्म लिंक कभी-कभी बदलते हैं — जाने से पहले आधिकारिक वेबसाइट या हेल्पलाइन पर पुष्टि करें।'
+                          : 'Office counters, local timings, and online portal links can change; confirm directly on the official portal or helpline before submitting.'
+                      }
+                    />
+                  </dt>
+                  <dd className="mt-1 text-sm leading-relaxed">
+                    {data.verification_summary.epistemic_breakdown.needs_verification}
+                  </dd>
+                </div>
+                <div className="rounded-[var(--haq-radius-md)] border border-[var(--haq-neutral-border)] bg-[var(--haq-neutral-surface)] p-3 text-[var(--haq-neutral-surface-ink)]">
+                  <dt className="text-xs font-bold uppercase tracking-wide">
+                    {isHi ? 'व्यावहारिक सुझाव (हक़ मार्गदर्शन)' : 'Practical recommendations'}
+                  </dt>
+                  <dd className="mt-1 text-sm leading-relaxed">
+                    {isHi
+                      ? 'कदमों का क्रम, बोलने का स्क्रिप्ट और आवेदन ड्राफ्ट नागरिकों की सुविधा के लिए व्यावहारिक मार्गदर्शन हैं — यह कानूनी सलाह नहीं है।'
+                      : 'Step sequencing, what-to-say scripts, and editable drafts are practical navigation guidance — not legal advice.'}
+                  </dd>
+                </div>
+              </dl>
+            </InfoPanel>
+          </div>
+        )}
+
+        {/* Multi-Issue Breakdown Cards */}
+        {data.detected_issues && data.detected_issues.length > 1 && (
+          <Card surface="muted" padding="md" className="space-y-3">
+            <h3 className="flex items-center gap-2 text-base font-bold text-[var(--haq-ink)]">
+              <Layers className="h-5 w-5 shrink-0 text-[var(--haq-accent)]" strokeWidth={1.85} aria-hidden="true" />
+              <span>
+                {isHi
+                  ? `आपकी समस्या में ${data.detected_issues.length} अलग पहलू पहचाने गए`
+                  : `${data.detected_issues.length} Separate Concerns Identified`}
+              </span>
+            </h3>
+            <div className="grid gap-3 sm:grid-cols-2">
+              {data.detected_issues.map((issue, i) => (
+                <Card key={i} surface="default" padding="sm" className="min-w-0 space-y-2">
+                  <p className="text-base font-bold leading-snug text-[var(--haq-ink)]">
+                    {issue.title}
+                  </p>
+                  <p className="text-sm leading-relaxed text-[var(--haq-ink-muted)]">
+                    {issue.summary}
+                  </p>
+                  {issue.recommended_route && (
+                    <div>
+                      <StatusBadge size="sm" tone="accent" label={issue.recommended_route} />
+                    </div>
+                  )}
+                  <div className="flex flex-wrap gap-1.5 pt-0.5">
+                    {renderSourceTags(issue.source_ids)}
+                  </div>
+                </Card>
+              ))}
+            </div>
+          </Card>
+        )}
+
+        {/* What This May Mean & Recommended Route */}
+        <Card surface="muted" padding="md" className="space-y-3">
+          <h3 className="text-base font-bold text-[var(--haq-ink)]">
+            {isHi ? 'इसका मतलब क्या हो सकता है' : 'What This May Mean'}
+          </h3>
+          <p className="max-w-[var(--haq-measure-prose)] text-base leading-relaxed text-[var(--haq-ink)]">
+            {data.what_this_means}
+          </p>
+          {(data.recommended_route.label || data.recommended_route.distinction_note) && (
+            <div className="rounded-[var(--haq-radius-md)] border border-[var(--haq-accent-border)] bg-[var(--haq-accent-surface)] p-3.5 text-[var(--haq-accent-surface-ink)]">
+              {data.recommended_route.label ? (
+                <p className="text-sm font-bold leading-snug">
+                  {isHi ? 'सुझाया गया रास्ता: ' : 'Recommended route: '}
+                  {data.recommended_route.label}
+                </p>
+              ) : null}
+              {data.recommended_route.distinction_note ? (
+                <p className="mt-1 text-sm font-medium leading-relaxed">
+                  {data.recommended_route.distinction_note}
+                </p>
+              ) : null}
+            </div>
+          )}
+        </Card>
+
+        {/* Uncertainty Notes & Deduplicated Jurisdiction Note */}
+        {deduplicatedNotes.length > 0 && (
+          <AlertBanner
+            tone="warn"
+            urgent={false}
+            title={isHi ? 'सत्यापन नोट और सावधानियाँ' : 'Verification & Caveat Note'}
+          >
+            <ul className="list-disc space-y-1 pl-4">
+              {deduplicatedNotes.map((note, idx) => (
+                <li key={idx}>{note}</li>
+              ))}
+            </ul>
+          </AlertBanner>
+        )}
+
+        {/* What To Do First */}
+        <InfoPanel
+          tone="safe"
+          headingLevel="h3"
+          title={isHi ? 'सबसे पहले क्या करें' : 'What To Do First'}
+          icon={<CheckCircle2 className="h-5 w-5 text-[var(--haq-safe)]" strokeWidth={1.85} />}
+        >
+          <p className="max-w-[var(--haq-measure-prose)] text-base font-medium leading-relaxed text-[var(--haq-ink)]">
+            {data.what_to_do_first}
+          </p>
+        </InfoPanel>
+      </Card>
+
+      {/* Rights & Options */}
+      {data.rights_and_options.length > 0 && (
+        <Card as="section" padding="lg" className="space-y-4">
+          <h2 className="flex items-center gap-2 text-xl font-bold leading-snug text-[var(--haq-ink)]">
+            <Scale className="h-5 w-5 shrink-0 text-[var(--haq-accent)]" strokeWidth={1.85} aria-hidden="true" />
+            <span>{isHi ? 'संभावित अधिकार और विकल्प' : 'What Your Rights & Options May Be'}</span>
+          </h2>
+          <div className="space-y-3">
+            {data.rights_and_options.map((opt, idx) => (
+              <Card key={idx} surface="muted" padding="sm" className="space-y-2">
+                <h3 className="text-base font-bold leading-snug text-[var(--haq-ink)]">
+                  {opt.title}
+                </h3>
+                <p className="max-w-[var(--haq-measure-prose)] text-sm leading-relaxed text-[var(--haq-ink-muted)]">
+                  {opt.plain_explanation}
+                </p>
+                <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                  {renderSourceTags(opt.source_ids)}
+                </div>
+              </Card>
+            ))}
+          </div>
+        </Card>
+      )}
+
+      {/* Numbered Action Workflow */}
+      {data.workflow_steps.length > 0 && (
+        <section className="space-y-3" aria-labelledby="haq-workflow-steps-heading">
+          <h2
+            id="haq-workflow-steps-heading"
+            className="px-1 text-xl font-bold leading-snug text-[var(--haq-ink)]"
+          >
+            {isHi ? 'कदम-दर-कदम क्या करें' : 'Recommended Next Steps'}
+          </h2>
+          {data.workflow_steps.map((step) => {
+            const isStepCopied = copyFeedback?.step === step.step && copyFeedback.ok;
+            return (
+              <Card key={step.step} as="article" padding="lg">
+                <div className="flex items-start gap-3">
+                  <span
+                    aria-hidden="true"
+                    className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[var(--haq-accent)] text-base font-bold tabular-nums text-[var(--haq-accent-ink)]"
+                  >
+                    {step.step}
+                  </span>
+                  <div className="min-w-0 flex-1 space-y-3">
+                    <h3 className="text-base font-bold leading-snug text-[var(--haq-ink)] sm:text-lg">
+                      <span className="sr-only">
+                        {isHi ? `कदम ${step.step}: ` : `Step ${step.step}: `}
+                      </span>
+                      {step.title}
+                    </h3>
+                    <p className="max-w-[var(--haq-measure-prose)] text-base leading-relaxed text-[var(--haq-ink)]">
+                      {step.action}
+                    </p>
+
+                    <div className="grid gap-2.5 text-sm sm:grid-cols-2">
+                      <Card surface="muted" padding="sm" className="min-w-0 space-y-1">
+                        <span className="block text-xs font-bold uppercase tracking-wide text-[var(--haq-ink-muted)]">
+                          {isHi ? 'कहाँ जाएं / संपर्क करें' : 'Where to go'}
+                        </span>
+                        <span className="block font-semibold text-[var(--haq-ink)]">
+                          {step.where}
+                        </span>
+                      </Card>
+                      <Card surface="muted" padding="sm" className="min-w-0 space-y-1">
+                        <span className="block text-xs font-bold uppercase tracking-wide text-[var(--haq-ink-muted)]">
+                          {isHi ? 'आगे क्या हो सकता है' : 'What happens next'}
+                        </span>
+                        <span className="block text-[var(--haq-ink)]">
+                          {step.what_happens_next}
+                        </span>
+                      </Card>
+                    </div>
+
+                    {/* Copyable What-to-Say Citizen Script */}
+                    <div className="space-y-2 rounded-[var(--haq-radius-md)] border border-[var(--haq-accent-border)] bg-[var(--haq-accent-surface)] p-3.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <p className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wide text-[var(--haq-accent-surface-ink)]">
+                          <MessageSquareQuote className="h-4 w-4 shrink-0" strokeWidth={1.85} aria-hidden="true" />
+                          <span>{isHi ? 'क्या कहें या पूछें' : 'What to say'}</span>
+                        </p>
+                        <Button
+                          variant="secondary"
+                          size="sm"
+                          className="no-print"
+                          onClick={() => handleCopyScript(step.step, step.what_to_say)}
+                          leftIcon={
+                            isStepCopied ? (
+                              <Check className="h-4 w-4" strokeWidth={1.85} />
+                            ) : (
+                              <Copy className="h-4 w-4" strokeWidth={1.85} />
+                            )
+                          }
+                        >
+                          {isStepCopied
+                            ? isHi
+                              ? 'कॉपी हो गया'
+                              : 'Copied'
+                            : isHi
+                              ? 'स्क्रिप्ट कॉपी करें'
+                              : 'Copy script'}
+                        </Button>
+                      </div>
+                      <p className="text-sm font-medium leading-relaxed text-[var(--haq-ink)]">
+                        {step.what_to_say}
+                      </p>
+                      {copyFeedback?.step === step.step && (
+                        <p
+                          role="status"
+                          aria-live="polite"
+                          className="text-xs font-semibold text-[var(--haq-accent-surface-ink)]"
+                        >
+                          {copyFeedback.message}
+                        </p>
+                      )}
+                    </div>
+
+                    {step.documents_or_info.length > 0 && (
+                      <div className="space-y-1">
+                        <p className="text-xs font-bold uppercase tracking-wide text-[var(--haq-ink-muted)]">
+                          {isHi ? 'क्या साथ ले जाएं / जानकारी (जो उपलब्ध हो)' : 'What to carry (as available)'}
+                        </p>
+                        <ul className="list-disc space-y-1 pl-5 text-sm leading-relaxed text-[var(--haq-ink)]">
+                          {step.documents_or_info.map((doc, i) => (
+                            <li key={i}>{doc}</li>
+                          ))}
+                        </ul>
+                      </div>
+                    )}
+
+                    {step.if_it_does_not_work && (
+                      <p className="text-sm leading-relaxed text-[var(--haq-ink-muted)]">
+                        <strong className="text-[var(--haq-ink)]">
+                          {isHi ? 'यदि यह काम न करे: ' : 'If this does not work: '}
+                        </strong>
+                        {step.if_it_does_not_work}
+                      </p>
+                    )}
+
+                    <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                      {renderSourceTags(step.source_ids)}
+                    </div>
+                  </div>
+                </div>
+              </Card>
+            );
+          })}
+        </section>
+      )}
+
+      {/* Conversational Follow-Up Bar */}
+      <Card as="section" padding="md" className="no-print space-y-3">
+        <h2 className="flex items-center gap-2 text-xl font-bold leading-snug text-[var(--haq-ink)]">
+          <MessageCircle className="h-5 w-5 shrink-0 text-[var(--haq-accent)]" strokeWidth={1.85} aria-hidden="true" />
+          <span>{isHi ? 'कुछ पूछना, सुधारना या आसान करना चाहते हैं?' : 'Follow up, clarify, or simplify'}</span>
+        </h2>
+
+        <div className="flex flex-wrap gap-2">
+          <Button
+            variant="secondary"
+            size="md"
+            disabled={loading}
+            onClick={() =>
+              onFollowUp(
+                isHi ? 'कृपया इसे और आसान भाषा में समझाएं' : 'Please explain this in simpler words',
+                'simpler'
+              )
+            }
+            leftIcon={<Sparkles className="h-4 w-4" strokeWidth={1.85} />}
+          >
+            {isHi ? 'और आसान भाषा में समझाएं' : 'Explain simpler'}
+          </Button>
+          <Button
+            variant="secondary"
+            size="md"
+            disabled={loading}
+            onClick={() =>
+              onFollowUp(
+                isHi ? 'इस योजना का छोटा संक्षेप दिखाएं' : 'Show a short summary of my action plan',
+                'summarize'
+              )
+            }
+            leftIcon={<ListChecks className="h-4 w-4" strokeWidth={1.85} />}
+          >
+            {isHi ? 'छोटा संक्षेप (Summary)' : 'Summarize plan'}
+          </Button>
+          {data.workflow_steps.length > 0 && (
+            <Button
+              variant="secondary"
+              size="md"
+              disabled={loading}
+              onClick={() =>
+                onFollowUp(
+                  isHi ? 'कृपया कदम 1 विस्तार से समझाएं' : 'Please explain step 1 in more detail',
+                  'explain_step'
+                )
+              }
+              leftIcon={<MessageSquareQuote className="h-4 w-4" strokeWidth={1.85} />}
+            >
+              {isHi ? 'कदम 1 समझाएं' : 'Explain step 1'}
+            </Button>
+          )}
+          {hasLangMismatch && (
+            <Button
+              variant="secondary"
+              size="md"
+              disabled={loading}
+              onClick={() =>
+                onFollowUp(
+                  isHi
+                    ? 'कृपया इस मार्गदर्शन को सरल हिन्दी में अनुवाद करें'
+                    : 'Please translate this guidance to English',
+                  'translate'
+                )
+              }
+              leftIcon={<Languages className="h-4 w-4" strokeWidth={1.85} />}
+            >
+              {isHi ? 'हिन्दी में अनुवाद करें' : 'Translate to English'}
+            </Button>
+          )}
+        </div>
+
+        <form onSubmit={handleFollowUpSubmit} noValidate className="space-y-3">
+          <div className="flex flex-col gap-2 sm:flex-row sm:items-start">
+            <div className="min-w-0 flex-1">
+              <FormField
+                id="haq-followup-input"
+                label={isHi ? 'आगे का सवाल पूछें या विवरण जोड़ें' : 'Ask a follow-up question'}
+                hint={
+                  isHi
+                    ? 'उदाहरण: कदम 1 समझाएं, या अपने जिले/विभाग का नाम जोड़ें (अधिकतम 1000 अक्षर)।'
+                    : 'Example: Explain step 1, or add your district/department detail (max 1000 characters).'
+                }
+                error={followUpError ?? undefined}
+              >
+                {(a11yProps) => (
+                  <Input
+                    {...a11yProps}
+                    type="text"
+                    maxLength={1000}
+                    hasError={Boolean(followUpError)}
+                    value={followUpText}
+                    onChange={(e) => {
+                      const next = e.target.value;
+                      setFollowUpText(next);
+                      if (followUpError && next.trim().length >= 2) {
+                        setFollowUpError(null);
+                      }
+                    }}
+                    placeholder={
+                      isHi
+                        ? 'उदाहरण: कदम 1 समझाइए... या मेरा विभाग केंद्र का है, यूपी का नहीं...'
+                        : 'Example: Explain step 1... or I am actually in Lucknow, add that detail...'
+                    }
+                  />
+                )}
+              </FormField>
+            </div>
+            <Button
+              type="submit"
+              variant="primary"
+              size="md"
+              loading={loading}
+              leftIcon={<Send className="h-4 w-4" strokeWidth={1.85} />}
+              className="sm:mt-[26px]"
+            >
+              {isHi ? 'पूछें' : 'Ask'}
+            </Button>
+          </div>
+        </form>
+
+        {loading && (
+          <LoadingSkeleton
+            variant="card"
+            lines={2}
+            label={
+              isHi
+                ? 'आपके नए सवाल के अनुसार मार्गदर्शन अपडेट हो रहा है...'
+                : 'Updating your guidance with verified sources...'
+            }
+          />
+        )}
+      </Card>
+
+      {/* Document Drafting Assistant */}
+      {data.draft_capability.available && data.draft_capability.draft_types.length > 0 && (
+        <Card as="section" tone="accent" padding="lg" className="no-print space-y-3">
+          <h2 className="flex items-center gap-2 text-xl font-bold leading-snug text-[var(--haq-ink)]">
+            <FileText className="h-5 w-5 shrink-0 text-[var(--haq-accent)]" strokeWidth={1.85} aria-hidden="true" />
+            <span>{isHi ? 'आवेदन या शिकायत का ड्राफ्ट तैयार करें' : 'Prepare a Reviewable Document Draft'}</span>
+          </h2>
+          <p className="max-w-[var(--haq-measure-prose)] text-sm leading-relaxed text-[var(--haq-accent-surface-ink)]">
+            {isHi
+              ? 'हक़ खाली जगहों [PLACEHOLDER] के साथ ड्राफ्ट बनाएगा ताकि आप जांचकर स्वयं जमा कर सकें। कोई भी अर्ज़ी अपने आप नहीं भेजी जाती।'
+              : 'Haq creates an editable draft with clear [PLACEHOLDERS] for you to confirm and submit yourself. Nothing is ever auto-submitted.'}
+          </p>
+          <div className="flex flex-wrap gap-2.5">
+            {data.draft_capability.draft_types.map((dt) => (
+              <Button
+                key={dt}
+                variant="accent"
+                size="lg"
+                onClick={() => onOpenDraft(dt)}
+                leftIcon={<FileText className="h-5 w-5" strokeWidth={1.85} />}
+              >
+                {DRAFT_LABELS[dt]?.[lang] || dt}
+              </Button>
+            ))}
+          </div>
+        </Card>
+      )}
+
+      {/* Verified Official Contacts & Human Referral */}
+      {data.contacts.length > 0 && (
+        <Card as="section" padding="lg" className="space-y-4">
+          <div className="space-y-1">
+            <h2 className="flex items-center gap-2 text-xl font-bold leading-snug text-[var(--haq-ink)]">
+              <PhoneCall className="h-5 w-5 shrink-0 text-[var(--haq-safe)]" strokeWidth={1.85} aria-hidden="true" />
+              <span>{isHi ? 'मानव सहायता और आधिकारिक संपर्क' : 'Get Human Assistance & Verified Contacts'}</span>
+            </h2>
+            {data.human_referral.reason && (
+              <p className="max-w-[var(--haq-measure-prose)] text-sm font-medium leading-relaxed text-[var(--haq-ink-muted)]">
+                {data.human_referral.reason}
+              </p>
+            )}
+          </div>
+
+          <div className="grid gap-3 sm:grid-cols-2">
+            {data.contacts.map((c) => {
+              const isLegalAid = c.phone_number === '15100';
+              return (
+                <Card
+                  key={c.id}
+                  surface="muted"
+                  tone={isLegalAid ? 'safe' : 'default'}
+                  padding="sm"
+                  className="flex min-w-0 flex-col justify-between gap-3"
+                >
+                  <div className="space-y-2">
+                    <div className="flex flex-wrap items-start justify-between gap-2">
+                      <h3 className="text-base font-bold leading-snug text-[var(--haq-ink)]">
+                        {isHi ? c.service_name_hi : c.service_name_en}
+                      </h3>
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {c.is_emergency && (
+                        <StatusBadge
+                          size="sm"
+                          tone="danger"
+                          icon={<ShieldAlert className="h-4 w-4" strokeWidth={1.85} />}
+                          label={isHi ? 'आपातकालीन' : 'Emergency'}
+                        />
+                      )}
+                      {isLegalAid && (
+                        <StatusBadge
+                          size="sm"
+                          tone="safe"
+                          icon={<Scale className="h-4 w-4" strokeWidth={1.85} />}
+                          label={isHi ? 'मुफ्त कानूनी सहायता' : 'Free Legal Aid'}
+                        />
+                      )}
+                      {c.verification_status && (
+                        <StatusBadge
+                          size="sm"
+                          tone={c.verification_status === 'verified' ? 'safe' : 'warn'}
+                          icon={<ShieldCheck className="h-4 w-4" strokeWidth={1.85} />}
+                          label={
+                            c.verification_status === 'verified'
+                              ? isHi
+                                ? 'सत्यापित'
+                                : 'Verified'
+                              : c.verification_status
+                          }
+                        />
+                      )}
+                    </div>
+                    <p className="text-sm leading-relaxed text-[var(--haq-ink-muted)]">
+                      {c.address_or_access}
+                    </p>
+                    {c.operating_hours && (
+                      <p className="flex items-center gap-1.5 text-xs font-medium text-[var(--haq-ink-muted)]">
+                        <Clock className="h-4 w-4 shrink-0" strokeWidth={1.85} aria-hidden="true" />
+                        <span>
+                          {isHi ? `समय: ${c.operating_hours}` : `Hours: ${c.operating_hours}`}
+                        </span>
+                      </p>
+                    )}
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    {c.phone_number && (
+                      <a
+                        href={`tel:${c.phone_number}`}
+                        className={[
+                          'inline-flex min-h-[44px] min-w-[44px] items-center gap-1.5 rounded-[var(--haq-radius-md)] border px-3.5 py-2 text-sm font-bold tabular-nums transition-colors',
+                          c.is_emergency
+                            ? 'border-[var(--haq-danger)] bg-[var(--haq-danger)] text-[var(--haq-danger-ink)] hover:bg-[var(--haq-danger-hover)]'
+                            : 'border-[var(--haq-safe)] bg-[var(--haq-safe)] text-[var(--haq-safe-ink)] hover:bg-[var(--haq-safe-hover)]',
+                        ].join(' ')}
+                      >
+                        <PhoneCall className="h-4 w-4 shrink-0" strokeWidth={1.85} aria-hidden="true" />
+                        <span>{c.phone_number}</span>
+                      </a>
+                    )}
+                    {(() => {
+                      const safeUrl = safeHttpUrl(c.official_source_url);
+                      return safeUrl ? (
+                        <a
+                          href={safeUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex min-h-[44px] min-w-[44px] items-center gap-1.5 rounded-[var(--haq-radius-md)] border border-[var(--haq-border-strong)] bg-[var(--haq-surface)] px-3.5 py-2 text-xs font-bold text-[var(--haq-ink)] transition-colors hover:bg-[var(--haq-surface-muted)]"
+                        >
+                          <span>{isHi ? 'आधिकारिक वेबसाइट' : 'Official Site'}</span>
+                          <ExternalLink className="h-3.5 w-3.5 shrink-0" strokeWidth={1.85} aria-hidden="true" />
+                        </a>
+                      ) : null;
+                    })()}
+                  </div>
+                </Card>
+              );
+            })}
+          </div>
+        </Card>
+      )}
+
+      {/* Official Sources */}
+      {data.sources.length > 0 && (
+        <Card as="section" padding="lg" className="space-y-4">
+          <h2 className="flex items-center gap-2 text-xl font-bold leading-snug text-[var(--haq-ink)]">
+            <BookOpen className="h-5 w-5 shrink-0 text-[var(--haq-safe)]" strokeWidth={1.85} aria-hidden="true" />
+            <span>{isHi ? 'आधिकारिक स्रोत (Sources)' : 'Official Sources'}</span>
+          </h2>
+          <ul className="space-y-3">
+            {data.sources.map((src) => (
+              <li
+                key={src.id}
+                className="min-w-0 space-y-2 rounded-[var(--haq-radius-md)] border border-[var(--haq-border)] bg-[var(--haq-surface-muted)] p-3.5"
+              >
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                  <h3 className="min-w-0 text-base font-bold leading-snug text-[var(--haq-ink)]">
+                    {src.title}
+                  </h3>
+                  <StatusBadge
+                    size="sm"
+                    tone="safe"
+                    icon={<ShieldCheck className="h-4 w-4" strokeWidth={1.85} />}
+                    label={
+                      isHi
+                        ? `सत्यापित: ${src.last_verified_at}`
+                        : `Verified: ${src.last_verified_at}`
+                    }
+                  />
+                </div>
+                <div className="space-y-1 text-xs leading-relaxed text-[var(--haq-ink-muted)]">
+                  <p>
+                    {src.section_or_page} · {src.jurisdiction}
+                  </p>
+                  <p>
+                    <strong className="text-[var(--haq-ink)]">
+                      {isHi ? 'जारीकर्ता प्राधिकारी: ' : 'Issuing authority: '}
+                    </strong>
+                    {src.issuing_authority}
+                    {src.act_or_notification_no ? (
+                      <>
+                        {' · '}
+                        <strong className="text-[var(--haq-ink)]">
+                          {isHi ? 'अधिनियम / अधिसूचना: ' : 'Act / Notification No.: '}
+                        </strong>
+                        {src.act_or_notification_no}
+                      </>
+                    ) : null}
+                    {' · '}
+                    <strong className="text-[var(--haq-ink)]">
+                      {isHi ? 'स्थिति: ' : 'Status: '}
+                    </strong>
+                    {src.amendment_status}
+                  </p>
+                </div>
+                <div className="min-w-0">
+                  <SourceRefTag
+                    sourceId={src.id}
+                    label={src.official_url}
+                    href={safeHttpUrl(src.official_url)}
+                    verified
+                  />
+                </div>
+              </li>
+            ))}
+          </ul>
+        </Card>
+      )}
+
+      {/* Mandatory Limitation Box */}
+      <InfoPanel
+        tone="neutral"
+        headingLevel="h2"
+        title={isHi ? 'महत्वपूर्ण सीमाएं (Important Limitation)' : 'Important Limitation'}
+        icon={<AlertCircle className="h-5 w-5 text-[var(--haq-accent)]" strokeWidth={1.85} />}
+      >
+        <ul className="list-disc space-y-1.5 pl-5 text-sm leading-relaxed text-[var(--haq-ink-muted)]">
+          {data.limitations.map((lim, i) => (
+            <li key={i}>{lim}</li>
+          ))}
+        </ul>
+      </InfoPanel>
+    </div>
+  );
+}
