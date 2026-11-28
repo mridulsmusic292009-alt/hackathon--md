@@ -1,5 +1,5 @@
 import { GoogleGenAI } from '@google/genai';
-import { config, hasLiveGeminiKey } from '../config.js';
+import { config, getGeminiApiKey, hasLiveGeminiKey } from '../config.js';
 
 let clientV1 = null;
 let clientBeta = null;
@@ -18,7 +18,7 @@ const usageMetrics = {
 function getClientV1() {
   if (!hasLiveGeminiKey()) return null;
   if (!clientV1) {
-    clientV1 = new GoogleGenAI({ apiKey: config.geminiApiKey });
+    clientV1 = new GoogleGenAI({ apiKey: getGeminiApiKey() });
   }
   return clientV1;
 }
@@ -26,7 +26,7 @@ function getClientV1() {
 function getClientBeta() {
   if (!hasLiveGeminiKey()) return null;
   if (!clientBeta) {
-    clientBeta = new GoogleGenAI({ apiKey: config.geminiApiKey, apiVersion: 'v1beta' });
+    clientBeta = new GoogleGenAI({ apiKey: getGeminiApiKey(), apiVersion: 'v1beta' });
   }
   return clientBeta;
 }

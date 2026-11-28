@@ -7,3 +7,6 @@ backend/dist/
 *.log
 .DS_Store
 Thumbs.db
+.wrangler/
+cloudflare/dist/
+cloudflare/generated-knowledge.js

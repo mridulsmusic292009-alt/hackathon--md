@@ -24,10 +24,24 @@ export const config = Object.freeze({
   adminApiToken: (process.env.HAQ_ADMIN_TOKEN || '').trim(),
   collectionMaxBytes: Number(process.env.HAQ_COLLECTION_MAX_BYTES || 5 * 1024 * 1024),
   collectionFetchTimeoutMs: Number(process.env.HAQ_COLLECTION_FETCH_TIMEOUT_MS || 10000),
+  bhashiniApiKey: (process.env.BHASHINI_API_KEY || '').trim(),
+  bhashiniUserId: (process.env.BHASHINI_USER_ID || '').trim(),
+  bhashiniEndpoint: (process.env.BHASHINI_ENDPOINT || 'https://dhruva-api.bhashini.gov.in/services/inference/pipeline').trim(),
   databaseUrl: (process.env.DATABASE_URL || '').trim(),
+  firebaseProjectId: (process.env.FIREBASE_PROJECT_ID || process.env.GCLOUD_PROJECT || '').trim(),
+  firebaseStorageBucket: (process.env.FIREBASE_STORAGE_BUCKET || '').trim(),
+  firebaseAuthRequired: process.env.FIREBASE_AUTH_REQUIRED === 'true',
+  schedulerSecret: (process.env.FIREBASE_SCHEDULER_SECRET || '').trim(),
+  appCheckEnforced: process.env.FIREBASE_APP_CHECK_ENFORCED === 'true',
+  documentRetentionDays: Number(process.env.HAQ_DOCUMENT_RETENTION_DAYS || 365),
 });
+
+export function getGeminiApiKey() {
+  return (process.env.GEMINI_API_KEY || config.geminiApiKey || '').trim();
+}
 
 export function hasLiveGeminiKey() {
   if (process.env.HAQ_DISABLE_LIVE_AI === 'true') return false;
-  return Boolean(config.geminiApiKey && config.geminiApiKey.length > 10);
+  const key = getGeminiApiKey();
+  return Boolean(key && key.length > 10);
 }
