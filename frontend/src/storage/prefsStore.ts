@@ -13,8 +13,13 @@ export const DEFAULT_UI_PREFS: UIPrefs = {
 
 const VALID_LANGS = new Set<UILanguage>(['hi', 'en']);
 const VALID_SCALES = new Set<TextScale>(['normal', 'large', 'xlarge']);
-const VALID_LOCATIONS = new Set<string>(['uttar_pradesh', 'central', 'auto', 'other_state']);
 const VALID_MODES = new Set<ResponseMode>(['simple', 'detailed', 'quick_action']);
+
+function isValidLocationChoice(val: unknown): val is string {
+  if (typeof val !== 'string') return false;
+  const trimmed = val.trim();
+  return trimmed.length > 0 && trimmed.length <= 80 && /^[a-zA-Z0-9_\s().&-]+$/.test(trimmed);
+}
 
 export function loadUIPrefs(): UIPrefs {
   const raw = readLocalJson<unknown>(PREFS_KEY, null);
@@ -37,10 +42,9 @@ export function loadUIPrefs(): UIPrefs {
       typeof record.textScale === 'string' && VALID_SCALES.has(record.textScale as TextScale)
         ? (record.textScale as TextScale)
         : DEFAULT_UI_PREFS.textScale,
-    locationChoice:
-      typeof record.locationChoice === 'string' && VALID_LOCATIONS.has(record.locationChoice)
-        ? record.locationChoice
-        : DEFAULT_UI_PREFS.locationChoice,
+    locationChoice: isValidLocationChoice(record.locationChoice)
+      ? record.locationChoice.trim()
+      : DEFAULT_UI_PREFS.locationChoice,
     responseMode:
       typeof record.responseMode === 'string' &&
       VALID_MODES.has(record.responseMode as ResponseMode)

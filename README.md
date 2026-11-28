@@ -31,6 +31,18 @@
 
 ## Architecture & Docs
 
+- [Part 2B Knowledge Admin Dashboard Guide](./docs/HAQ_PART2_ADMIN_DASHBOARD.md)
+- [Part 2B Frontend Audit](./docs/HAQ_PART2_FRONTEND_AUDIT.md)
+- [Part 2B Frontend Implementation](./docs/HAQ_PART2_FRONTEND_IMPLEMENTATION.md)
+- [Part 2B Frontend Test Report](./docs/HAQ_PART2_FRONTEND_TEST_REPORT.md)
+- [Part 2A Backend Audit](./docs/HAQ_PART2_BACKEND_AUDIT.md)
+- [Part 2A Ingestion Architecture](./docs/HAQ_PART2_INGESTION_ARCHITECTURE.md)
+- [Part 2A Source Registry](./docs/HAQ_PART2_SOURCE_REGISTRY.md)
+- [Part 2A Document Versioning](./docs/HAQ_PART2_DOCUMENT_VERSIONING.md)
+- [Part 2A Backend Test Report](./docs/HAQ_PART2_BACKEND_TEST_REPORT.md)
+- [Part 1B Universal Frontend Audit](./docs/HAQ_PART1_FRONTEND_AUDIT.md)
+- [Part 1B Universal Frontend Implementation](./docs/HAQ_PART1_FRONTEND_IMPLEMENTATION.md)
+- [Part 1A Universal Backend Architecture](./docs/HAQ_PART1_BACKEND_ARCHITECTURE.md)
 - [Prompt 4 UI/UX Audit](./docs/UIUX_AUDIT.md)
 - [Prompt 4 Indian Public-Service Design System](./docs/DESIGN_SYSTEM.md)
 - [Prompt 4 UI/UX Implementation Report](./docs/UIUX_IMPLEMENTATION_REPORT.md)
@@ -61,11 +73,11 @@
    ```bash
    npm run install:all
    ```
-3. **Run automated unit/integration test suite (`33` tests across 7 suites):**
+3. **Run automated unit/integration test suite (`54` tests across 10 suites):**
    ```bash
    npm test
    ```
-4. **Run real-browser CDP & API end-to-end suite (`5` specs / `64` tests across `360px`–`1440px` EN & HI):**
+4. **Run real-browser CDP & API end-to-end suite (`7` specs across `360px`–`1440px` EN & HI + Admin `/admin`):**
    ```bash
    npm run build:frontend
    node tests/e2e/run.mjs

@@ -402,7 +402,7 @@ export function AccessibilityBar({
             <div className="flex items-center gap-2 py-1">
               <a
                 href="tel:15100"
-                className="hidden items-center gap-1.5 rounded-[var(--haq-radius-sm)] bg-[var(--haq-safe)] px-3 py-1.5 text-xs font-extrabold text-[var(--haq-safe-ink)] transition-colors hover:bg-[var(--haq-safe-hover)] xl:inline-flex"
+                className="hidden items-center gap-1.5 rounded-[var(--haq-radius-sm)] bg-[var(--haq-safe)] px-2.5 py-1.5 text-xs font-extrabold text-[var(--haq-safe-ink)] whitespace-nowrap transition-colors hover:bg-[var(--haq-safe-hover)] xl:inline-flex"
                 aria-label={isHi ? 'निःशुल्क कानूनी सहायता 15100 पर कॉल करें' : 'Call Free Legal Aid 15100'}
               >
                 <Scale className="h-3.5 w-3.5 shrink-0" strokeWidth={2} aria-hidden="true" />
@@ -412,7 +412,7 @@ export function AccessibilityBar({
                 type="button"
                 onClick={onToggleLang}
                 aria-label={isHi ? 'Switch interface to English' : 'इंटरफ़ेस हिन्दी में बदलें'}
-                className="inline-flex min-h-[34px] cursor-pointer items-center gap-1.5 rounded-[var(--haq-radius-sm)] border border-white/40 bg-white/15 px-3 py-1 text-xs font-extrabold text-[var(--haq-navbar-ink)] transition-colors hover:bg-white/25"
+                className="inline-flex min-h-[34px] shrink-0 cursor-pointer items-center gap-1.5 rounded-[var(--haq-radius-sm)] border border-white/40 bg-white/15 px-3 py-1 text-xs font-extrabold whitespace-nowrap text-[var(--haq-navbar-ink)] transition-colors hover:bg-white/25"
               >
                 <Globe className="h-3.5 w-3.5 shrink-0" strokeWidth={2} aria-hidden="true" />
                 <span>{isHi ? 'English' : 'हिन्दी'}</span>

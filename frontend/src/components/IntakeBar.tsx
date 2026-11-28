@@ -1,25 +1,18 @@
 import { useEffect, useRef, useState } from 'react';
 import {
-  Briefcase,
   Check,
   ChevronDown,
   ChevronUp,
   Edit3,
-  GraduationCap,
-  HeartPulse,
-  Landmark,
   ListChecks,
   MapPin,
   Mic,
   MicOff,
   Send,
-  ShieldCheck,
-  Trees,
-  Users,
-  Wallet,
+  Shield,
 } from 'lucide-react';
 import { webSpeechAdapter } from '../speech/adapter';
-import type { GuidedIntakeContext, UILanguage } from '../types';
+import type { GuidedIntakeContext, JurisdictionRegistryItem, UILanguage } from '../types';
 import {
   AlertBanner,
   Button,
@@ -32,89 +25,51 @@ import {
   Tooltip,
 } from './ui';
 
-
 interface Props {
   lang: UILanguage;
   loading: boolean;
   locationChoice: string;
   onChangeLocation: (value: string) => void;
+  jurisdictions?: JurisdictionRegistryItem[];
   onSubmitProblem: (text: string, intakeContext?: GuidedIntakeContext) => void;
   resetKey?: number;
-  showCategories?: boolean;
 }
 
-// Category tiles are optional shortcuts: they only pre-fill the text box; the citizen can still describe any problem.
-const CATEGORIES: Array<{
+// Optional example prompts only pre-fill the open text box; any problem works without picking a topic.
+const OPTIONAL_EXAMPLES: Array<{
   id: string;
-  Icon: typeof Users;
   hi: string;
   en: string;
   promptHi: string;
   promptEn: string;
 }> = [
   {
-    id: 'family',
-    Icon: Users,
-    hi: 'परिवार और सुरक्षा',
-    en: 'Family & Safety',
-    promptHi: 'मेरा पति दारू पीकर मुझे मारता है। समझ नहीं आ रहा क्या करूँ।',
-    promptEn: 'My husband beats me after drinking. I do not know what I should do.',
+    id: 'tenancy',
+    hi: 'किराया / डिपॉजिट',
+    en: 'Landlord Deposit',
+    promptHi: 'मेरे मकान मालिक ने घर खाली करने के बाद भी मेरा सिक्योरिटी डिपॉजिट वापस नहीं किया है।',
+    promptEn: 'My landlord is refusing to return my security deposit even after I vacated the house.',
   },
   {
-    id: 'schemes',
-    Icon: Landmark,
-    hi: 'सरकारी योजनाएं',
-    en: 'Government Schemes',
-    promptHi: 'मैंने तीन महीने पहले पेंशन के लिए आवेदन किया था, लेकिन अभी तक कोई जानकारी नहीं मिली है।',
-    promptEn: 'I applied for a government pension three months ago, but I have not received any update.',
-  },
-  {
-    id: 'job',
-    Icon: Briefcase,
-    hi: 'नौकरी और वेतन',
-    en: 'Job & Salary',
+    id: 'multi',
+    hi: 'रुका वेतन + नौकरी धमकी',
+    en: 'Unpaid Salary + Threat',
     promptHi: 'मेरे मालिक ने 3 महीने से वेतन नहीं दिया है और मांगने पर नौकरी से निकालने की धमकी दे रहा है।',
-    promptEn: 'My employer has not paid me for three months, and when I asked him, he threatened to remove me from the job.',
+    promptEn: 'My employer has not paid me for 3 months and threatened to fire me when I asked.',
   },
   {
-    id: 'police_cyber',
-    Icon: ShieldCheck,
-    hi: 'पुलिस और साइबर शिकायत',
-    en: 'Police & Cyber Complaint',
-    promptHi: 'मेरे खाते से UPI ठगी द्वारा 5000 रुपये कट गए और बैंक मदद नहीं कर रहा।',
-    promptEn: 'Money was deducted through a UPI fraud and my bank is not helping me resolve it.',
+    id: 'hinglish',
+    hi: 'Hinglish उदाहरण',
+    en: 'Hinglish Example',
+    promptHi: 'Mera makan malik security deposit wapas nahi kar raha aur bina notice ghar khali karne ko bol raha hai',
+    promptEn: 'Mera makan malik security deposit wapas nahi kar raha aur bina notice ghar khali karne ko bol raha hai',
   },
   {
-    id: 'land',
-    Icon: Trees,
-    hi: 'जमीन और संपत्ति',
-    en: 'Land & Property',
-    promptHi: 'लखनऊ तहसील में मेरी जमीन का दाखिल-खारिज कई महीनों से अटका है।',
-    promptEn: 'My land mutation at the Lucknow tehsil has been delayed for several months.',
-  },
-  {
-    id: 'education',
-    Icon: GraduationCap,
-    hi: 'शिक्षा और छात्रवृत्ति',
-    en: 'Education & Scholarship',
-    promptHi: 'मेरे बच्चे की छात्रवृत्ति का पैसा कई महीनों से नहीं आया है।',
-    promptEn: "My child's scholarship money has not arrived for several months.",
-  },
-  {
-    id: 'bank_consumer',
-    Icon: Wallet,
-    hi: 'बैंक और उपभोक्ता समस्याएं',
-    en: 'Bank & Consumer Issues',
-    promptHi: 'दुकानदार ने मुझे खराब फोन बेच दिया और अब बदलने या पैसे वापस करने से मना कर रहा है।',
-    promptEn: 'The shopkeeper sold me a defective phone and refuses to replace it or refund my money.',
-  },
-  {
-    id: 'health',
-    Icon: HeartPulse,
-    hi: 'स्वास्थ्य और पेंशन',
-    en: 'Health & Pension',
-    promptHi: 'मुझे दिव्यांग पेंशन और आयुष्मान भारत कार्ड बनवाने में मदद चाहिए।',
-    promptEn: 'I need help getting a disability pension and an Ayushman Bharat card.',
+    id: 'notice',
+    hi: 'सरकारी नोटिस / देरी',
+    en: 'Govt Notice / Delay',
+    promptHi: 'मुझे विभाग से एक नोटिस मिला है और मेरी अर्ज़ी कई महीनों से बिना जवाब लंबित है।',
+    promptEn: 'I received a government department notice and my application has been pending for months.',
   },
 ];
 
@@ -152,9 +107,9 @@ export function IntakeBar({
   loading,
   locationChoice,
   onChangeLocation,
+  jurisdictions = [],
   onSubmitProblem,
   resetKey = 0,
-  showCategories = true,
 }: Props) {
   const isHi = lang === 'hi';
   const [text, setText] = useState('');
@@ -275,7 +230,7 @@ export function IntakeBar({
         : 'Please enter at least 2 characters so Haq can understand your issue.'
       : undefined;
 
-  function fillFromCategory(label: string, prompt: string) {
+  function fillStarterPrompt(label: string, prompt: string) {
     setText(prompt);
     setAttemptedSubmit(false);
     setNeedsSpeechConfirm(false);
@@ -284,43 +239,46 @@ export function IntakeBar({
     textareaRef.current?.focus();
   }
 
+  const otherStatesList = jurisdictions.filter(
+    (j) => j.code !== 'IN-CENTRAL' && j.code !== 'IN-UP'
+  );
+
   return (
-    <>
-      <Card as="section" padding="md" className="space-y-3.5">
-        <form onSubmit={handleSend} className="space-y-3.5">
-          <FormField
-            id="haq-problem-input"
-            label={isHi ? 'अपनी समस्या लिखें' : 'Type your problem'}
-            required
-            requiredText={isHi ? 'आवश्यक' : 'Required'}
-            hint={
-              isHi
-                ? 'आप हिन्दी, English या Hinglish में लिख सकते हैं। आधार नंबर, OTP, पैन या बैंक पासवर्ड न लिखें।'
-                : 'Write in Hindi, English or Hinglish. Do not enter Aadhaar, OTP, PAN, or bank passwords.'
-            }
-            error={shortError}
-          >
-            {(a11yProps) => (
-              <Textarea
-                ref={textareaRef}
-                {...a11yProps}
-                rows={3}
-                maxLength={3000}
-                currentLength={text.length}
-                hasError={Boolean(shortError)}
-                value={text}
-                onChange={(e) => {
-                  setText(e.target.value);
-                  if (starterFilledNotice) setStarterFilledNotice(null);
-                }}
-                placeholder={
-                  isHi
-                    ? 'उदाहरण: मैंने तीन महीने पहले पेंशन के लिए आवेदन किया था, लेकिन अभी तक कोई जानकारी नहीं मिली है।'
-                    : 'Example: I applied for a government pension three months ago, but I have not received any update.'
-                }
-              />
-            )}
-          </FormField>
+    <Card as="section" padding="md" className="space-y-3.5">
+      <form onSubmit={handleSend} className="space-y-3.5">
+        <FormField
+          id="haq-problem-input"
+          label={isHi ? 'अपनी समस्या लिखें' : 'Type your problem'}
+          required
+          requiredText={isHi ? 'आवश्यक' : 'Required'}
+          hint={
+            isHi
+              ? 'हिन्दी, English या Hinglish में कोई भी समस्या या एक साथ जुड़ी कई समस्याएं लिखें। आधार, OTP, पैन या बैंक पासवर्ड न लिखें।'
+              : 'Describe any single or connected problem in English, Hindi, or Hinglish — no category needed. Do not enter Aadhaar, OTP, PAN, or bank passwords.'
+          }
+          error={shortError}
+        >
+          {(a11yProps) => (
+            <Textarea
+              ref={textareaRef}
+              {...a11yProps}
+              rows={3}
+              maxLength={3000}
+              currentLength={text.length}
+              hasError={Boolean(shortError)}
+              value={text}
+              onChange={(e) => {
+                setText(e.target.value);
+                if (starterFilledNotice) setStarterFilledNotice(null);
+              }}
+              placeholder={
+                isHi
+                  ? 'उदाहरण: मेरी पेंशन रुकी है, या मकान मालिक डिपॉजिट वापस नहीं कर रहा...'
+                  : 'Example: My landlord is holding my deposit, or my salary is unpaid...'
+              }
+            />
+          )}
+        </FormField>
 
           {starterFilledNotice && (
             <p
@@ -429,14 +387,31 @@ export function IntakeBar({
             </Card>
           )}
 
+          <div className="flex flex-wrap items-center gap-2" role="group" aria-label={isHi ? 'वैकल्पिक उदाहरण' : 'Optional example prompts'}>
+            <span className="text-xs font-semibold text-[var(--haq-ink-muted)]">
+              {isHi ? 'उदाहरण भरें (वैकल्पिक):' : 'Try an example (optional):'}
+            </span>
+            {OPTIONAL_EXAMPLES.map((ex) => (
+              <button
+                key={ex.id}
+                type="button"
+                disabled={loading}
+                onClick={() => fillStarterPrompt(isHi ? ex.hi : ex.en, isHi ? ex.promptHi : ex.promptEn)}
+                className="inline-flex min-h-[44px] min-w-[44px] cursor-pointer items-center rounded-full border border-[var(--haq-border)] bg-[var(--haq-surface-muted)] px-3 py-1.5 text-xs font-semibold text-[var(--haq-ink)] transition-colors hover:border-[var(--haq-primary)] hover:bg-[var(--haq-surface)] disabled:cursor-not-allowed disabled:opacity-55"
+              >
+                {isHi ? ex.hi : ex.en}
+              </button>
+            ))}
+          </div>
+
           <div className="space-y-3 border-t border-[var(--haq-border)] pt-3">
             <FormField
               id="haq-location-select"
               label={isHi ? 'आपका राज्य / क्षेत्र' : 'Your State / Area'}
               hint={
                 isHi
-                  ? 'सत्यापित जानकारी अभी केंद्र सरकार और उत्तर प्रदेश (लखनऊ) के लिए है।'
-                  : 'Verified info currently covers Central Government and Uttar Pradesh (Lucknow).'
+                  ? 'अखिल भारतीय केंद्रीय कानून सभी राज्यों के लिए उपलब्ध हैं; राज्य-विशेष पोर्टल अभी उत्तर प्रदेश (लखनऊ) के लिए सत्यापित हैं।'
+                  : 'Central/All-India laws apply nationwide; state-specific portals are currently verified for Uttar Pradesh (Lucknow).'
               }
             >
               {(a11yProps) => (
@@ -465,6 +440,23 @@ export function IntakeBar({
                     <option value="other_state">
                       {isHi ? 'अन्य राज्य (यूपी से बाहर)' : 'Another State (Outside UP)'}
                     </option>
+                    {otherStatesList.length > 0 && (
+                      <optgroup
+                        label={
+                          isHi
+                            ? 'सभी भारतीय राज्य और केंद्र शासित प्रदेश'
+                            : 'All Indian States & Union Territories'
+                        }
+                      >
+                        {otherStatesList.map((j) => (
+                          <option key={j.code} value={j.name_en}>
+                            {isHi
+                              ? `${j.name_hi} (${j.state_verified ? 'सत्यापित' : 'केंद्रीय कानून लागू'})`
+                              : `${j.name_en} (${j.state_verified ? 'Verified' : 'Central laws apply'})`}
+                          </option>
+                        ))}
+                      </optgroup>
+                    )}
                   </Select>
                 </div>
               )}
@@ -606,52 +598,15 @@ export function IntakeBar({
         </div>
 
           </div>
-          <p className="text-center text-xs leading-relaxed text-[var(--haq-ink-muted)]">
-            {isHi
-              ? 'हक़ आपकी ओर से कोई आवेदन या शिकायत अपने आप दर्ज नहीं करता।'
-              : 'Haq never files any application or complaint on your behalf.'}
+          <p className="flex items-start justify-center gap-1.5 text-center text-xs leading-relaxed text-[var(--haq-ink-muted)]">
+            <Shield className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--haq-safe)]" strokeWidth={1.9} aria-hidden="true" />
+            <span>
+              {isHi
+                ? 'गोपनीयता: हक़ आपकी चैट सर्वर पर सेव नहीं करता, AI से पहले निजी नंबर हटाता है, और आपकी ओर से कोई आवेदन या शिकायत अपने आप दर्ज नहीं करता।'
+                : 'Privacy: Haq never stores your chat on any server, redacts sensitive numbers before AI calls, and never files any complaint on your behalf.'}
+            </span>
           </p>
         </form>
       </Card>
-
-      {showCategories && (
-        <section aria-labelledby="haq-categories-title" className="space-y-3">
-          <div className="space-y-0.5">
-            <h2 id="haq-categories-title" className="text-lg font-bold text-[var(--haq-ink)]">
-              {isHi ? 'आम समस्याएं' : 'Common problems'}
-            </h2>
-            <p className="text-sm text-[var(--haq-ink-muted)]">
-              {isHi
-                ? 'अपनी समस्या से मिलता विषय दबाएं — ऊपर एक उदाहरण भर जाएगा। आप कोई भी और समस्या लिख सकते हैं।'
-                : 'Tap a topic close to your problem — an example fills in above. You can still describe any other problem.'}
-            </p>
-          </div>
-          <div className="grid grid-cols-2 gap-2.5 md:grid-cols-4">
-            {CATEGORIES.map(({ id, Icon, hi, en, promptHi, promptEn }, idx) => (
-              <button
-                key={id}
-                type="button"
-                disabled={loading}
-                onClick={() => fillFromCategory(isHi ? hi : en, isHi ? promptHi : promptEn)}
-                className="flex min-h-[72px] cursor-pointer items-center gap-2.5 rounded-[var(--haq-radius-md)] border border-[var(--haq-border)] bg-[var(--haq-surface)] p-3 text-left text-sm font-semibold leading-snug text-[var(--haq-ink)] shadow-[var(--haq-shadow-sm)] transition-colors hover:border-[var(--haq-primary)] hover:bg-[var(--haq-surface-muted)] disabled:cursor-not-allowed disabled:opacity-55"
-              >
-                <span
-                  className={[
-                    'inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-[var(--haq-radius-md)]',
-                    idx % 2 === 0
-                      ? 'bg-[var(--haq-surface-muted)] text-[var(--haq-primary)]'
-                      : 'bg-[var(--haq-accent-surface)] text-[var(--haq-accent)]',
-                  ].join(' ')}
-                  aria-hidden="true"
-                >
-                  <Icon className="h-5 w-5" strokeWidth={1.85} />
-                </span>
-                <span className="min-w-0 break-words">{isHi ? hi : en}</span>
-              </button>
-            ))}
-          </div>
-        </section>
-      )}
-    </>
   );
 }

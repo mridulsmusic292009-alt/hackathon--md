@@ -88,7 +88,7 @@ export function NavItem({
         onClick={onClick}
         aria-current={active ? 'page' : undefined}
         className={[
-          'inline-flex min-h-[46px] cursor-pointer items-center gap-2 px-4 py-2.5 text-sm font-bold whitespace-nowrap transition-colors duration-150',
+          'inline-flex min-h-[46px] cursor-pointer items-center gap-2 px-3 py-2.5 text-sm font-bold whitespace-nowrap transition-colors duration-150 lg:px-3.5',
           active
             ? 'bg-[var(--haq-primary)] text-[var(--haq-primary-ink)]'
             : 'text-[var(--haq-navbar-ink)] hover:bg-white/15',

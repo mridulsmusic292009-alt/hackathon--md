@@ -103,6 +103,13 @@
 
   /* Focus Ring */
   --haq-focus-ring: #1A365D;
+
+  /* Operational Admin Muted Teal */
+  --haq-admin-teal: #0F766E;
+  --haq-admin-teal-hover: #115E59;
+  --haq-admin-teal-surface: #F0FDFA;
+  --haq-admin-teal-ink: #134E4A;
+  --haq-admin-teal-border: #0F766E;
 }
 html.high-contrast {
   --haq-shadow-sm: none;
@@ -182,6 +189,13 @@ html.high-contrast {
   --haq-navbar-rail: #FACC15;
   --haq-hero-bg: #000000;
   --haq-hero-ink: #FFFFFF;
+
+  /* Operational Admin Muted Teal (High Contrast) */
+  --haq-admin-teal: #2DD4BF;
+  --haq-admin-teal-hover: #5EEAD4;
+  --haq-admin-teal-surface: #042F2E;
+  --haq-admin-teal-ink: #CCFBF1;
+  --haq-admin-teal-border: #2DD4BF;
 }
 
 /* Root Font Scaling & Sticky Header Scroll Clearance (WCAG 2.4.11) */

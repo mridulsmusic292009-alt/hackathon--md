@@ -93,6 +93,9 @@ const GuidanceResponseSchema = z.object({
   superseded_notices: z.array(z.any()).optional(),
   conflict_warnings: z.array(z.any()).optional(),
   retrieval_metadata: z.any().optional(),
+  query_understanding: z.any().optional(),
+  orchestration_decision: z.any().optional(),
+  evidence_references: z.array(z.any()).optional(),
 });
 
 const MANDATORY_LIMITATION_HI =

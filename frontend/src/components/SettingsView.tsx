@@ -12,7 +12,7 @@ import {
 } from 'lucide-react';
 import { webSpeechAdapter } from '../speech/adapter';
 import { isPersistentStorageAvailable } from '../storage/localStore';
-import type { HealthResponse, ResponseMode, TextScale, UILanguage } from '../types';
+import type { HealthResponse, JurisdictionRegistryItem, ResponseMode, TextScale, UILanguage } from '../types';
 import {
   AlertBanner,
   Button,
@@ -35,6 +35,7 @@ interface Props {
   onCycleTextScale: () => void;
   locationChoice: string;
   onChangeLocation: (v: string) => void;
+  jurisdictions?: JurisdictionRegistryItem[];
   responseMode: ResponseMode;
   onChangeResponseMode: (m: ResponseMode) => void;
   health: HealthResponse | null;
@@ -58,6 +59,7 @@ export function SettingsView({
   onCycleTextScale,
   locationChoice,
   onChangeLocation,
+  jurisdictions = [],
   responseMode,
   onChangeResponseMode,
   health,
@@ -328,6 +330,25 @@ export function SettingsView({
                 <option value="other_state">
                   {isHi ? 'अन्य राज्य (यूपी से बाहर)' : 'Another State (Outside UP)'}
                 </option>
+                {jurisdictions.filter((j) => j.code !== 'IN-CENTRAL' && j.code !== 'IN-UP').length > 0 && (
+                  <optgroup
+                    label={
+                      isHi
+                        ? 'सभी भारतीय राज्य और केंद्र शासित प्रदेश'
+                        : 'All Indian States & Union Territories'
+                    }
+                  >
+                    {jurisdictions
+                      .filter((j) => j.code !== 'IN-CENTRAL' && j.code !== 'IN-UP')
+                      .map((j) => (
+                        <option key={j.code} value={j.name_en}>
+                          {isHi
+                            ? `${j.name_hi} (${j.state_verified ? 'सत्यापित' : 'केंद्रीय कानून लागू'})`
+                            : `${j.name_en} (${j.state_verified ? 'Verified' : 'Central laws apply'})`}
+                        </option>
+                      ))}
+                  </optgroup>
+                )}
               </Select>
             )}
           </FormField>

@@ -1,15 +1,13 @@
 import { redactPII } from '../privacy/redactor.js';
 import { detectSafetyRisk, buildVerifiedEmergencyResponse } from '../safety/router.js';
-import { retrieveSources, getDirectory, getSourceById } from '../rag/store.js';
+import { getDirectory, getSourceById } from '../rag/store.js';
 import { validateAndGroundGuidance } from '../rag/validator.js';
 import { getAIProvider } from '../ai/provider.js';
 import { analyzeProblem, detectLanguage, resolveJurisdiction } from '../understanding/engine.js';
 import { buildLocalFallbackGuidance } from './fallback.js';
 import { buildDocumentChecklist } from './checklist.js';
 import { computeVerificationSummary } from './verification.js';
-import { retrieveUniversalKnowledge } from '../knowledge/retriever.js';
-import { discoverExternalOfficialSources } from '../knowledge/discovery.js';
-import { recordRetrievalFailure } from '../knowledge/coverage.js';
+import { orchestrateKnowledgeRetrieval } from '../orchestration/universalOrchestrator.js';
 
 function collectCandidateSourceIds(candidate) {
   const ids = new Set();
@@ -107,6 +105,8 @@ export async function processCitizenGuidance({
   previousPlanSummary = '',
   intakeContext = {},
   bypassEmergencyCard = false,
+  aiProviderOverride = null,
+  providersOverride = null,
 }) {
   const intakeSummary = buildIntakeContextSummary(intakeContext);
   const augmentedMessage = intakeSummary ? `${message}\n[Context: ${intakeSummary}]` : message;
@@ -129,7 +129,7 @@ export async function processCitizenGuidance({
   // Immediate check inspects current message; urgent/ongoing check also respects conversation history across follow-ups.
   let safetyRisk = detectSafetyRisk(message);
   const historySafetyRisk = detectSafetyRisk(combinedHistoryText);
-  const aiProvider = getAIProvider();
+  const aiProvider = aiProviderOverride || getAIProvider();
 
   if (safetyRisk.level !== 'immediate' && aiProvider.isAvailable() && aiProvider.checkCalibratedSafetyRisk) {
     const decision = await aiProvider.checkCalibratedSafetyRisk(redactedText);
@@ -199,7 +199,7 @@ export async function processCitizenGuidance({
 
   const { jurisdiction, detectedDomains, legacyPrimaryDomain } = analysis;
 
-  // Stage 5: Hybrid Legal RAG Retrieval + Smart Public-Service Directory Lookup
+  // Stage 5: Pluggable Universal Knowledge Orchestration + Public-Service Directory Lookup
   let queryEmbedding = null;
   if (aiProvider.isAvailable() && aiProvider.embedText && process.env.DATABASE_URL) {
     try {
@@ -209,25 +209,19 @@ export async function processCitizenGuidance({
     }
   }
 
-  const initialRetrieved = await retrieveSources({
+  const orchestration = await orchestrateKnowledgeRetrieval({
     query: combinedHistoryText,
-    domain: legacyPrimaryDomain === 'general' ? null : legacyPrimaryDomain,
-    domains: detectedDomains,
-    jurisdictionCodes: jurisdiction.jurisdictionCodes,
-    limit: 18,
+    understanding: analysis.understanding,
+    safetyRisk: effectiveSafetyRisk,
+    sessionContext,
     queryEmbedding,
+    aiProvider,
+    providers: providersOverride,
+    limit: 18,
   });
 
-  // Universal Hybrid RAG retrieval (open-ended corpus + passage citations + historical BNS/BNSS/BSA notices + conflict check)
-  const universalRetrieval = retrieveUniversalKnowledge({
-    query: combinedHistoryText,
-    jurisdictionCodes: jurisdiction.jurisdictionCodes,
-    subjects: analysis.queryProfile?.subjects || [],
-    limit: 10,
-    includeHistorical: false,
-    includeUnverified: false,
-    queryEmbedding,
-  });
+  const universalRetrieval = orchestration.universal_retrieval;
+  const discoveryResult = orchestration.discovery_result;
 
   const directoryDomains = new Set(detectedDomains);
   if (effectiveSafetyRisk.isElderlyContext) directoryDomains.add('family_safety');
@@ -251,29 +245,6 @@ export async function processCitizenGuidance({
   }
   const verifiedContacts = Array.from(contactMap.values());
 
-  // Broad External Discovery when state is unverified OR indexed knowledge has low relevance and no specific legacy playbook matched
-  const hasSpecificPlaybook = (analysis.issues || []).length > 0;
-  const needsExternalDiscovery =
-    !jurisdiction.verified ||
-    (!hasSpecificPlaybook && universalRetrieval.top_score < 0.45);
-
-  let discoveryResult = null;
-  if (needsExternalDiscovery) {
-    discoveryResult = await discoverExternalOfficialSources({
-      query: redactedText,
-      jurisdiction,
-      language,
-      missingInformation: analysis.missingInfo || [],
-      aiProvider,
-    });
-    if (!hasSpecificPlaybook && universalRetrieval.top_score < 0.45) {
-      recordRetrievalFailure({
-        jurisdictionCode: jurisdiction.state_code || (jurisdiction.verified ? 'IN-CENTRAL' : 'UNVERIFIED'),
-        subjects: analysis.queryProfile?.subjects || [],
-      });
-    }
-  }
-
   // Always prepare curated grounded baseline response
   const fallbackCandidate = buildLocalFallbackGuidance({
     domain: legacyPrimaryDomain,
@@ -291,19 +262,19 @@ export async function processCitizenGuidance({
     discoveryResult,
   });
 
-  // Merge legacy retrieved sources + universal retrieved sources + baseline cited sources
-  const combinedSourcePool = [];
-  const seenPoolIds = new Set();
-  for (const src of [...initialRetrieved, ...(universalRetrieval.results || [])]) {
-    if (src?.id && !seenPoolIds.has(src.id)) {
-      seenPoolIds.add(src.id);
-      combinedSourcePool.push(src);
-    }
+  if (analysis.understanding?.required_knowledge_and_evidence?.needs_current_information) {
+    const isHi = language === 'hi' || language === 'hinglish';
+    fallbackCandidate.uncertainty_notes = [
+      ...(fallbackCandidate.uncertainty_notes || []),
+      isHi
+        ? 'आपके प्रश्न में वर्तमान/ताज़ा दर, शुल्क या नवीनतम सरकारी नियम की आवश्यकता है। सटीक वर्तमान आंकड़े आधिकारिक सरकारी पोर्टल पर स्वयं जांचें।'
+        : 'Your question requires current or recently updated rates, circulars, or live rules; confirm exact current figures on the official portal.',
+    ];
   }
 
   // Guarantee that every valid jurisdiction-approved source referenced by the baseline plan is in retrievedSources
   const retrievedSources = mergeVerifiedJurisdictionSources(
-    combinedSourcePool,
+    orchestration.retrieved_sources,
     fallbackCandidate,
     jurisdiction.jurisdictionCodes
   );
@@ -329,6 +300,11 @@ export async function processCitizenGuidance({
     }
     if (discoveryResult?.discovered_sources?.length) {
       out.discovered_sources = discoveryResult.discovered_sources;
+    }
+    out.query_understanding = analysis.understanding;
+    out.orchestration_decision = orchestration.decision;
+    if (orchestration.evidence_references?.length) {
+      out.evidence_references = orchestration.evidence_references.slice(0, 8);
     }
     out.retrieval_metadata = {
       pipeline: 'universal_hybrid_v3',
@@ -380,30 +356,41 @@ export async function processCitizenGuidance({
         discoveredSources: discoveryResult?.discovered_sources || [],
       });
 
-      const mergedCandidate = {
-        ...fallbackCandidate,
-        ...llmJson,
-        detected_issues:
-          Array.isArray(llmJson.detected_issues) && llmJson.detected_issues.length >= fallbackCandidate.detected_issues.length
-            ? llmJson.detected_issues
-            : fallbackCandidate.detected_issues,
-        status: fallbackCandidate.status,
-        mode: 'gemini_live',
-        response_mode: responseMode,
-        follow_up_mode: analysis.followUpIntent,
-        language,
-        pii_redacted: hadPii,
-        urgency: fallbackCandidate.urgency,
-        safety_strip: fallbackCandidate.safety_strip,
-        safety_alert: fallbackCandidate.safety_alert,
-        jurisdiction,
-        contacts: verifiedContacts,
-        draft_capability: fallbackCandidate.draft_capability,
-      };
+      const hasCoreGeminiPayload =
+        llmJson &&
+        typeof llmJson.problem_summary === 'string' &&
+        llmJson.problem_summary.trim().length > 0 &&
+        typeof llmJson.what_this_means === 'string' &&
+        llmJson.what_this_means.trim().length > 0 &&
+        Array.isArray(llmJson.workflow_steps) &&
+        llmJson.workflow_steps.length > 0;
 
-      const validatedLive = validateAndGroundGuidance(mergedCandidate, retrievedSources);
-      if (validatedLive.ok) {
-        return finalizeResponse(validatedLive);
+      if (hasCoreGeminiPayload) {
+        const mergedCandidate = {
+          ...fallbackCandidate,
+          ...llmJson,
+          detected_issues:
+            Array.isArray(llmJson.detected_issues) && llmJson.detected_issues.length >= fallbackCandidate.detected_issues.length
+              ? llmJson.detected_issues
+              : fallbackCandidate.detected_issues,
+          status: fallbackCandidate.status,
+          mode: 'gemini_live',
+          response_mode: responseMode,
+          follow_up_mode: analysis.followUpIntent,
+          language,
+          pii_redacted: hadPii,
+          urgency: fallbackCandidate.urgency,
+          safety_strip: fallbackCandidate.safety_strip,
+          safety_alert: fallbackCandidate.safety_alert,
+          jurisdiction,
+          contacts: verifiedContacts,
+          draft_capability: fallbackCandidate.draft_capability,
+        };
+
+        const validatedLive = validateAndGroundGuidance(mergedCandidate, retrievedSources);
+        if (validatedLive.ok) {
+          return finalizeResponse(validatedLive);
+        }
       }
     } catch {
       // Automatic failover to verified local fallback

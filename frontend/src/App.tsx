@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { WifiOff, HelpCircle, PhoneCall, Languages } from 'lucide-react';
 import { fetchHealth, getLocalizedApiError, requestGuidance } from './api/client';
+import { INDIA_JURISDICTIONS } from './data/jurisdictions';
 import { webSpeechAdapter } from './speech/adapter';
 import { AccessibilityBar } from './components/AccessibilityBar';
 import { IntakeBar } from './components/IntakeBar';
@@ -18,6 +19,8 @@ import {
   Button,
   Card,
   ErrorState,
+  FormField,
+  Input,
   LoadingSkeleton,
 } from './components/ui';
 import { clearAllHaqLocalData } from './storage/localStore';
@@ -29,6 +32,7 @@ import type {
   GuideApiResponse,
   GuidedIntakeContext,
   HealthResponse,
+  JurisdictionRegistryItem,
   NavTab,
   ResponseMode,
   TextScale,
@@ -54,6 +58,8 @@ export default function App() {
   const [activeTab, setActiveTab] = useState<NavTab>('home');
 
   const [health, setHealth] = useState<HealthResponse | null>(null);
+  const [jurisdictions] = useState<JurisdictionRegistryItem[]>(INDIA_JURISDICTIONS);
+  const [clarifyCustomText, setClarifyCustomText] = useState('');
   const [isOffline, setIsOffline] = useState(
     typeof navigator !== 'undefined' ? navigator.onLine === false : false
   );
@@ -130,7 +136,10 @@ export default function App() {
     if (choice === 'other_state') {
       return { state: 'Other State (Outside UP)', district: null };
     }
-    return {};
+    if (choice === 'auto' || !choice.trim()) {
+      return {};
+    }
+    return { state: choice.trim(), district: null };
   }
 
   async function submitToHaq(message: string, opts?: SubmitGuidanceOptions) {
@@ -144,6 +153,7 @@ export default function App() {
     setLastError(null);
     setLangMismatchNotice(false);
     setResumeNoticeTitle(null);
+    setClarifyCustomText('');
     if (opts?.actionIntent === 'new') {
       setSavedCaseId(null);
     }
@@ -213,6 +223,7 @@ export default function App() {
     if (
       response &&
       lastUserMessage &&
+      !loading &&
       ('problem_summary' in response || response.status === 'emergency')
     ) {
       submitToHaq(lastUserMessage, {
@@ -255,6 +266,7 @@ export default function App() {
     setActiveDraftType(null);
     setLangMismatchNotice(false);
     setResumeNoticeTitle(null);
+    setClarifyCustomText('');
     setSavedCaseId(null);
     setIntakeResetKey((k) => k + 1);
   }
@@ -366,8 +378,15 @@ export default function App() {
                     </svg>
                   )}
 
-                  <h1 className="text-3xl font-extrabold tracking-tight text-white sm:text-4xl md:text-[2.65rem]">
-                    {isHi ? 'हक़ · नागरिक अधिकार पोर्टल' : 'Haq · Citizen Rights Portal'}
+                  <p className="mb-1.5 text-xs font-bold tracking-wide text-[#FFCC80]">
+                    {isHi
+                      ? 'हक़ (Haq) · नागरिक अधिकार और जन-सहायता मंच'
+                      : 'Haq (हक़) · Citizen Rights & Public-Service Assistance'}
+                  </p>
+                  <h1 className="text-3xl font-extrabold tracking-tight text-white sm:text-4xl md:text-[2.5rem]">
+                    {isHi
+                      ? 'अपनी समस्या बताएं — हम आपको आगे का रास्ता समझाएंगे।'
+                      : "Tell us your problem. We'll help you understand what to do next."}
                   </h1>
 
                   {/* india.gov.in-style centered 3-segment tricolour bar directly under wordmark */}
@@ -379,8 +398,8 @@ export default function App() {
 
                   <p className="mt-3 max-w-2xl text-sm font-medium leading-relaxed text-white/95 sm:text-base">
                     {isHi
-                      ? 'सरल भाषा में अपनी समस्या लिखें या बोलें — सत्यापित भारतीय कानून, सरकारी योजनाएं, सही कार्यालय और अगले कदम तुरंत समझें।'
-                      : 'Write or speak your problem in plain language — understand verified Indian rights, public schemes, the right office, and practical next steps.'}
+                      ? 'हिन्दी, English या Hinglish में कोई भी समस्या लिखें या बोलें — कोई श्रेणी चुनने की ज़रूरत नहीं। लागू कानून, सही कार्यालय और अगले कदम तुरंत समझें।'
+                      : 'Write or speak any everyday problem in English, Hindi, or Hinglish — no category required. Understand relevant rules, the right office, and practical next steps.'}
                   </p>
                 </div>
 
@@ -391,8 +410,8 @@ export default function App() {
                     loading={loading}
                     locationChoice={locationChoice}
                     onChangeLocation={handleChangeLocation}
+                    jurisdictions={jurisdictions}
                     resetKey={intakeResetKey}
-                    showCategories={false}
                     onSubmitProblem={(msg, intakeCtx) =>
                       submitToHaq(msg, {
                         extraHistory: [],
@@ -403,13 +422,25 @@ export default function App() {
                   />
                 </div>
 
-                {/* india.gov.in-style Trending Issues translucent chips */}
+                {/* Optional quick examples across open-ended, multi-issue, and everyday problems */}
                 {showHomeExtras && (
                   <div className="mx-auto flex max-w-4xl flex-wrap items-center justify-center gap-2 pt-1 text-xs">
                     <span className="font-bold text-white/90">
-                      {isHi ? 'प्रमुख समस्याएं :' : 'Trending Issues :'}
+                      {isHi ? 'उदाहरण (दबाकर पूछें) :' : 'Try an example (any issue) :'}
                     </span>
                     {[
+                      {
+                        labelHi: 'किराया / डिपॉजिट विवाद',
+                        labelEn: 'Landlord Deposit',
+                        promptHi: 'मेरे मकान मालिक ने घर खाली करने के बाद भी मेरा सिक्योरिटी डिपॉजिट वापस नहीं किया है।',
+                        promptEn: 'My landlord is refusing to return my security deposit even after I vacated the flat.',
+                      },
+                      {
+                        labelHi: 'रुका वेतन व नौकरी धमकी',
+                        labelEn: 'Unpaid Salary + Threat',
+                        promptHi: 'मेरे मालिक ने 3 महीने से वेतन नहीं दिया है और मांगने पर नौकरी से निकालने की धमकी दे रहा है।',
+                        promptEn: 'My employer has not paid me for three months and threatened to fire me when I asked.',
+                      },
                       {
                         labelHi: 'पेंशन रुकी है',
                         labelEn: 'Stopped Pension',
@@ -417,28 +448,16 @@ export default function App() {
                         promptEn: 'My old age pension has not arrived for 6 months in Lucknow and the office is not helping me.',
                       },
                       {
-                        labelHi: 'रुका वेतन व नौकरी',
-                        labelEn: 'Unpaid Salary',
-                        promptHi: 'मेरे मालिक ने 3 महीने से वेतन नहीं दिया है और मांगने पर नौकरी से निकालने की धमकी दे रहा है।',
-                        promptEn: 'My employer has not paid me for three months and threatened to remove me.',
+                        labelHi: 'पासपोर्ट / ई-चालान',
+                        labelEn: 'Passport / e-Challan',
+                        promptHi: 'मेरा पासपोर्ट पुलिस सत्यापन के बाद से कई हफ्ते से लंबित है, स्थिति कैसे जानें?',
+                        promptEn: 'My passport application has been stuck after police verification for weeks. How do I escalate it?',
                       },
                       {
                         labelHi: 'UPI / साइबर ठगी',
                         labelEn: 'UPI / Cyber Fraud',
                         promptHi: 'मेरे खाते से UPI ठगी द्वारा 5000 रुपये कट गए और बैंक मदद नहीं कर रहा।',
                         promptEn: 'Money was deducted through a UPI fraud and my bank is not helping me resolve it.',
-                      },
-                      {
-                        labelHi: 'घरेलू हिंसा सुरक्षा',
-                        labelEn: 'Domestic Safety',
-                        promptHi: 'मेरा पति दारू पीकर मुझे मारता है। समझ नहीं आ रहा क्या करूँ।',
-                        promptEn: 'My husband beats me after drinking. I do not know what I should do.',
-                      },
-                      {
-                        labelHi: 'जमीन / खतौनी देरी',
-                        labelEn: 'Land Mutation',
-                        promptHi: 'लखनऊ तहसील में मेरी जमीन का दाखिल-खारिज कई महीनों से अटका है।',
-                        promptEn: 'My land mutation at the Lucknow tehsil has been delayed for several months.',
                       },
                     ].map((chip) => (
                       <button
@@ -451,7 +470,7 @@ export default function App() {
                             actionIntent: 'new',
                           })
                         }
-                        className="min-h-[44px] cursor-pointer rounded-[var(--haq-radius-sm)] border border-white/40 bg-white/10 px-3 py-1.5 font-semibold text-white transition-colors hover:bg-white/20 disabled:opacity-55"
+                        className="min-h-[44px] min-w-[44px] cursor-pointer rounded-[var(--haq-radius-sm)] border border-white/40 bg-white/10 px-3 py-1.5 font-semibold text-white transition-colors hover:bg-white/20 disabled:opacity-55"
                       >
                         {isHi ? chip.labelHi : chip.labelEn}
                       </button>
@@ -466,10 +485,10 @@ export default function App() {
               <div className="relative z-10 mx-auto -mt-9 max-w-6xl px-3 sm:px-6">
                 <div className="grid grid-cols-2 gap-3 rounded-xl border border-[var(--haq-border)] bg-[var(--haq-surface)] px-4 py-4 shadow-[0_8px_24px_rgba(15,47,95,0.12)] sm:grid-cols-3 lg:grid-cols-6 lg:divide-x lg:divide-[var(--haq-border)] lg:gap-0">
                   {[
-                    { value: String(health?.sources_count ?? 41), hi: 'आधिकारिक स्रोत', en: 'Official Sources', color: 'text-[var(--haq-primary)]' },
+                    { value: String(health?.universal_knowledge?.total_registry_sources ?? health?.sources_count ?? 67), hi: 'आधिकारिक स्रोत', en: 'Official Sources', color: 'text-[var(--haq-primary)]' },
                     { value: String(health?.directory_count ?? 29), hi: 'हेल्पलाइन व पोर्टल', en: 'Helplines & Portals', color: 'text-[var(--haq-info)]' },
                     { value: '10', hi: 'आवेदन ड्राफ्ट', en: 'Draft Templates', color: 'text-[var(--haq-safe)]' },
-                    { value: String(health?.domains_count ?? 10), hi: 'नागरिक क्षेत्र', en: 'Citizen Domains', color: 'text-[var(--haq-info)]' },
+                    { value: String(health?.universal_knowledge?.tracked_jurisdictions_count ?? 37), hi: 'राज्य व केंद्र क्षेत्र', en: 'States, UTs & Central', color: 'text-[var(--haq-info)]' },
                     { value: '112', hi: 'आपातकाल 24×7', en: 'Emergency 24×7', color: 'text-[var(--haq-danger)]' },
                     { value: '0', hi: 'सर्वर चैट स्टोरेज', en: 'Server Chat Stored', color: 'text-[var(--haq-safe)]' },
                   ].map((stat) => (
@@ -662,6 +681,48 @@ export default function App() {
                     </Button>
                   ))}
                 </div>
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    const trimmed = clarifyCustomText.trim();
+                    if (trimmed.length < 2 || loading) return;
+                    submitToHaq(trimmed);
+                  }}
+                  className="flex flex-col gap-2 border-t border-[var(--haq-border)] pt-3 sm:flex-row sm:items-end"
+                >
+                  <div className="min-w-0 flex-1">
+                    <FormField
+                      id="haq-clarify-custom-input"
+                      label={
+                        isHi ? 'या अपने शब्दों में उत्तर लिखें' : 'Or type your answer in your own words'
+                      }
+                    >
+                      {(a11yProps) => (
+                        <Input
+                          {...a11yProps}
+                          type="text"
+                          maxLength={500}
+                          value={clarifyCustomText}
+                          onChange={(e) => setClarifyCustomText(e.target.value)}
+                          placeholder={
+                            isHi
+                              ? 'जैसे: यह उत्तर प्रदेश सरकार की वृद्धावस्था पेंशन है'
+                              : 'e.g., This is an Uttar Pradesh old-age pension'
+                          }
+                        />
+                      )}
+                    </FormField>
+                  </div>
+                  <Button
+                    type="submit"
+                    variant="primary"
+                    size="md"
+                    disabled={loading || clarifyCustomText.trim().length < 2}
+                    className="min-h-[44px] min-w-[44px] shrink-0"
+                  >
+                    {isHi ? 'उत्तर भेजें' : 'Submit Answer'}
+                  </Button>
+                </form>
               </Card>
             )}
 
@@ -678,6 +739,10 @@ export default function App() {
                   onChangeResponseMode={handleChangeResponseMode}
                   onOpenDraft={(draftType) => setActiveDraftType(draftType)}
                   onFollowUp={(msg, intent) => submitToHaq(msg, { actionIntent: intent })}
+                  onClarifyJurisdiction={(nextChoice, followUpMsg) => {
+                    handleChangeLocation(nextChoice);
+                    submitToHaq(followUpMsg, { actionIntent: 'correct' });
+                  }}
                   onSaveToCases={handleSaveCurrentToCases}
                   savedCaseId={savedCaseId}
                   onOpenChecklist={() => setActiveTab('documents')}
@@ -751,6 +816,7 @@ export default function App() {
             onCycleTextScale={handleCycleTextScale}
             locationChoice={locationChoice}
             onChangeLocation={handleChangeLocation}
+            jurisdictions={jurisdictions}
             responseMode={responseMode}
             onChangeResponseMode={handleChangeResponseMode}
             health={health}

@@ -10,6 +10,14 @@ export type ActionIntent =
   | 'translate';
 export type ResponseMode = 'simple' | 'detailed' | 'quick_action';
 export type NavTab = 'home' | 'cases' | 'documents' | 'directory' | 'sources' | 'settings';
+export type OrchestrationAction =
+  | 'answer_with_verified_info'
+  | 'search_existing_rag'
+  | 'search_multiple_collections'
+  | 'ask_clarifying_question'
+  | 'request_external_research'
+  | 'refer_human_authority'
+  | 'return_limitation_notice';
 
 export interface DirectoryContact {
   id: string;
@@ -101,6 +109,129 @@ export interface DetectedIssue {
   source_ids: string[];
 }
 
+export interface ConnectedIssue {
+  id: string;
+  subject: string;
+  domain_hint?: string | null;
+  sub_issue?: string | null;
+  title_en: string;
+  title_hi: string;
+  summary_en?: string;
+  summary_hi?: string;
+  drafts?: string[];
+}
+
+export interface QueryUnderstanding {
+  user_intent: string;
+  problem_description: string;
+  language: 'hi' | 'hinglish' | 'en';
+  script_language: string;
+  relevant_entities: string[];
+  people_and_institutions: string[];
+  dates_and_circumstances: string[];
+  applicable_jurisdiction: {
+    level: string;
+    state: string | null;
+    state_code?: string | null;
+    district: string | null;
+    local_tier?: string | null;
+    verified: boolean;
+    jurisdiction_codes: string[];
+    note?: string;
+  };
+  missing_information: string[];
+  connected_issues: ConnectedIssue[];
+  potential_urgency: 'normal' | 'urgent' | 'immediate';
+  required_knowledge_and_evidence: {
+    subjects: string[];
+    evidence_types: string[];
+    needs_current_information: boolean;
+    current_info_reason?: string | null;
+  };
+  suggested_next_action: OrchestrationAction;
+  follow_up_intent?: string;
+  used_llm_analysis?: boolean;
+}
+
+export interface OrchestrationDecision {
+  action: OrchestrationAction;
+  reason: string;
+  selected_providers: string[];
+  clarifying_question_id?: string | null;
+  requires_external_research: boolean;
+  human_authority_referral: boolean;
+  confidence_basis: string;
+  fallback_used: boolean;
+  retrieval_errors: Array<{ provider_id: string; error: string }>;
+}
+
+export interface RetrievedPassage {
+  source_id: string;
+  source_name: string;
+  official_url: string;
+  authority_level?: string;
+  verification_status: string;
+  passage_id: string;
+  section: string;
+  excerpt_en: string;
+  excerpt_hi: string;
+  score?: number;
+}
+
+export interface EvidenceReference {
+  source_id: string;
+  passage_id: string;
+  title: string;
+  section_or_page: string;
+  official_url: string;
+  authority_level: string;
+  verification_status: string;
+  excerpt: string;
+  score: number;
+  provider_id: string;
+}
+
+export interface SupersededNotice {
+  historical_source_id: string;
+  historical_title: string;
+  superseded_by_id: string;
+  status: string;
+  effective_transition_date: string;
+  explanation_en: string;
+  explanation_hi: string;
+}
+
+export interface DiscoveredSource {
+  source_id: string;
+  title: string;
+  official_url: string;
+  issuing_authority: string;
+  jurisdiction_code: string;
+  verification_status: string;
+  is_newly_discovered?: boolean;
+  summary: string;
+}
+
+export interface ConflictWarning {
+  id?: string;
+  source_ids?: string[];
+  field?: string;
+  summary_en?: string;
+  summary_hi?: string;
+  description?: string;
+}
+
+export interface JurisdictionRegistryItem {
+  code: string;
+  slug: string;
+  level: 'central' | 'state' | 'ut' | string;
+  name_en: string;
+  name_hi: string;
+  official_portal_url?: string;
+  state_verified: boolean;
+  central_laws_applicable?: boolean;
+}
+
 export interface WorkflowStep {
   step: number;
   title: string;
@@ -172,7 +303,9 @@ export interface GuidanceResponse {
   jurisdiction: {
     level: string;
     state: string | null;
+    state_code?: string | null;
     district: string | null;
+    local_tier?: string | null;
     verified: boolean;
     note?: string;
   };
@@ -203,6 +336,21 @@ export interface GuidanceResponse {
   document_checklist?: ChecklistItem[];
   sources: LegalSourceRef[];
   limitations: string[];
+  query_understanding?: QueryUnderstanding;
+  orchestration_decision?: OrchestrationDecision;
+  evidence_references?: EvidenceReference[];
+  retrieved_passages?: RetrievedPassage[];
+  superseded_notices?: SupersededNotice[];
+  discovered_sources?: DiscoveredSource[];
+  conflict_warnings?: ConflictWarning[];
+  retrieval_metadata?: {
+    pipeline?: string;
+    detected_subjects?: string[];
+    detected_script?: string;
+    entities?: string[];
+    local_governance_tier?: string | null;
+    discovery_status?: string;
+  };
 }
 
 export type GuideApiResponse = EmergencyResponse | ClarificationResponse | GuidanceResponse;
@@ -215,6 +363,17 @@ export interface HealthResponse {
   domains_count?: number;
   sources_count?: number;
   directory_count?: number;
+  universal_knowledge?: {
+    total_registry_sources: number;
+    tracked_jurisdictions_count: number;
+    retrieval_engine: string;
+  };
+  privacy_policy?: {
+    stores_citizen_conversations: boolean;
+    gemini_server_storage: boolean;
+    pii_redaction_before_ai: boolean;
+    redacted_request_logging: boolean;
+  };
 }
 
 export interface DraftResponse {

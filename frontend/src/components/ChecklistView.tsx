@@ -53,6 +53,7 @@ const TOPICS = [
   { id: 'police_fir', domain: 'police_criminal', hi: 'पुलिस रिपोर्ट / FIR', en: 'Police Complaint / FIR' },
   { id: 'land_records_mutation', domain: 'land_property', hi: 'ज़मीन / दाखिल-खारिज (भूलेख)', en: 'Land Records / Mutation' },
   { id: 'ration_card_pds', domain: 'schemes_benefits', hi: 'राशन कार्ड (PDS)', en: 'Ration Card / PDS' },
+  { id: 'general_other', domain: 'general_other', hi: 'कोई अन्य समस्या (सामान्य दस्तावेज़)', en: 'Any Other Problem (General Records)' },
 ];
 
 function sameStringArray(a?: string[], b?: string[]): boolean {

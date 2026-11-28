@@ -3,6 +3,9 @@
 
 import { getDomainsRegistry } from '../rag/store.js';
 import { getAllIndiaJurisdictions } from '../knowledge/registry.js';
+import { buildUniversalQueryUnderstanding } from './universalQueryUnderstanding.js';
+
+export { buildUniversalQueryUnderstanding };
 
 const ALL_INDIA_JURISDICTIONS = (getAllIndiaJurisdictions().jurisdictions || []).filter(
   (j) => j.code !== 'IN-CENTRAL' && j.code !== 'IN-UP'
@@ -686,6 +689,23 @@ export async function analyzeProblem({
 
   const jurisdiction = resolveJurisdiction(userJurisdictionText, jurisdictionHint, detectedDomains);
   const queryProfile = extractOpenEndedQueryProfile(combinedText);
+  const resolvedFollowUpIntent =
+    followUpIntent !== 'new'
+      ? followUpIntent
+      : llmAnalysis?.follow_up_intent || 'new';
+
+  const understanding = buildUniversalQueryUnderstanding({
+    redactedText,
+    originalText: combinedText,
+    language,
+    followUpIntent: resolvedFollowUpIntent,
+    mergedIssues,
+    jurisdiction,
+    queryProfile,
+    safetyRisk,
+    llmAnalysis,
+  });
+
   const draftTypes = Array.from(
     new Set(mergedIssues.flatMap((i) => i.drafts || []))
   );
@@ -700,15 +720,13 @@ export async function analyzeProblem({
 
   return {
     language,
-    followUpIntent:
-      followUpIntent !== 'new'
-        ? followUpIntent
-        : llmAnalysis?.follow_up_intent || 'new',
+    followUpIntent: resolvedFollowUpIntent,
     issues: mergedIssues,
     detectedDomains,
     legacyPrimaryDomain,
     jurisdiction,
     queryProfile,
+    understanding,
     draftTypes,
     extractedFacts: llmAnalysis?.extracted_facts || [],
     missingInfo: llmAnalysis?.missing_info || [],

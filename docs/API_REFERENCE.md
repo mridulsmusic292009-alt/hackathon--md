@@ -66,7 +66,7 @@ Stateless citizen problem analysis and grounded workflow generation.
 - Returns one of:
   - `status: "emergency"` (verified static emergency contacts matched to jurisdiction, zero AI delay)
   - `status: "needs_clarification"` (single targeted question when route materially depends on missing info)
-  - `status: "guidance_ready" | "unverified_jurisdiction" | "insufficient_sources"` (structured guidance including `response_mode`, `detected_issues`, `safety_strip`, `safety_alert`, `verification_summary` with rule-based badges and `epistemic_breakdown`, `document_checklist`, `uncertainty_notes`, `rights_and_options`, `workflow_steps`, `contacts`, `draft_capability`, `sources`, `limitations`)
+  - `status: "guidance_ready" | "unverified_jurisdiction" | "insufficient_sources"` (structured guidance including `response_mode`, `detected_issues`, `safety_strip`, `safety_alert`, `verification_summary` with rule-based badges and `epistemic_breakdown`, `document_checklist`, `uncertainty_notes`, `rights_and_options`, `workflow_steps`, `contacts`, `draft_capability`, `sources`, `limitations`, plus optional additive Part 1A fields `query_understanding`, `orchestration_decision`, `evidence_references`, `retrieved_passages`, `superseded_notices`, and `discovered_sources`)
 
 ## `POST /api/v1/draft`
 Generates an editable, placeholder-marked citizen draft (`is_draft_only: true`). Never auto-submits.
@@ -87,3 +87,17 @@ Generates an editable, placeholder-marked citizen draft (`is_draft_only: true`).
 - `POST /api/v1/knowledge/ingest/run` — Triggers a scheduled sync cycle (`{ "dry_run": true | false }`).
 - `GET /api/v1/knowledge/ingest/status` — Returns scheduler state, registered feed count, recent job logs, and failed job count.
 - `GET /api/v1/knowledge/conflicts` — Lists conflicting source details flagged for human review.
+
+### Part 2A — Admin Knowledge Collection Endpoints (`/api/v1/admin/collection/*`)
+
+All endpoints require `Authorization: Bearer <HAQ_ADMIN_TOKEN>` or `x-admin-token: <HAQ_ADMIN_TOKEN>` (returns HTTP `503` if `HAQ_ADMIN_TOKEN` is unset, `401` on invalid/missing token).
+
+- `GET /api/v1/admin/collection/sources` — List registered collection sources (optional `?jurisdiction_code=` and `?active_only=true`).
+- `POST /api/v1/admin/collection/sources` — Register/validate a new collection source (`CollectionSourceSchema` + SSRF/URL + jurisdiction validation, HTTP `201` on success, `400` on invalid/SSRF URL).
+- `GET /api/v1/admin/collection/documents` — List collected documents (optional `?source_id=`, `?jurisdiction_code=`).
+- `GET /api/v1/admin/collection/documents/:documentId/versions` — Return permanent archived historical versions for a document.
+- `POST /api/v1/admin/collection/ingest/:sourceId` — Run on-demand 12-step ingestion with retry/backoff (`200` on pass, `422` on quality/fetch/OCR failure).
+- `POST /api/v1/admin/collection/monitor/run` — Trigger scheduled monitoring across all due active sources.
+- `POST /api/v1/admin/collection/jobs/:jobId/retry` — Retry a recorded ingestion job (`200`, `422`, or `404`).
+- `GET /api/v1/admin/collection/jobs` — Return ingestion job history.
+- `GET /api/v1/admin/collection/coverage` — Return source/document/version/job/jurisdiction coverage metrics.

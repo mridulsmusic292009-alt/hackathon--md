@@ -26,6 +26,7 @@ import {
   runScheduledSyncCycle,
 } from '../knowledge/ingestion.js';
 import { getAIProvider } from '../ai/provider.js';
+import { createAdminCollectionRouter } from './adminCollection.js';
 
 export const apiRouter = express.Router();
 
@@ -351,3 +352,6 @@ apiRouter.get('/knowledge/conflicts', (_req, res) => {
   const conflicts = getRecordedConflicts();
   res.json({ total: conflicts.length, conflicts });
 });
+
+// Protected Part 2A Administrative Collection & Monitoring Routes
+apiRouter.use('/admin/collection', createAdminCollectionRouter());

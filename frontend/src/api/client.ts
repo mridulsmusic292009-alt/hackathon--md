@@ -5,8 +5,10 @@ import type {
   DomainInfo,
   DraftResponse,
   GuideApiResponse,
+  GuidanceResponse,
   GuidedIntakeContext,
   HealthResponse,
+  JurisdictionRegistryItem,
   LegalSourceDetail,
   ResponseMode,
   UILanguage,
@@ -197,6 +199,124 @@ export async function fetchDomainsRegistry(signal?: AbortSignal): Promise<Domain
   }
 }
 
+export async function fetchJurisdictions(
+  signal?: AbortSignal
+): Promise<JurisdictionRegistryItem[]> {
+  try {
+    const res = await fetchWithTimeout(`${API_BASE}/knowledge/jurisdictions`, { signal }, 10000);
+    if (!res.ok) return [];
+    const json = (await res.json()) as { jurisdictions?: unknown[] };
+    const rawList = Array.isArray(json?.jurisdictions) ? json.jurisdictions : [];
+    return rawList
+      .map((item): JurisdictionRegistryItem | null => {
+        if (!item || typeof item !== 'object') return null;
+        const r = item as Record<string, unknown>;
+        if (typeof r.code !== 'string' || typeof r.name_en !== 'string') return null;
+        return {
+          code: r.code,
+          slug: typeof r.slug === 'string' ? r.slug : r.code.toLowerCase(),
+          level: typeof r.level === 'string' ? r.level : 'state',
+          name_en: r.name_en,
+          name_hi: typeof r.name_hi === 'string' && r.name_hi ? r.name_hi : r.name_en,
+          official_portal_url:
+            typeof r.official_portal_url === 'string' ? r.official_portal_url : undefined,
+          state_verified: Boolean(r.state_verified),
+          central_laws_applicable:
+            typeof r.central_laws_applicable === 'boolean' ? r.central_laws_applicable : true,
+        };
+      })
+      .filter((x): x is JurisdictionRegistryItem => x !== null);
+  } catch {
+    return [];
+  }
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+}
+
+function isNonEmptyString(value: unknown): value is string {
+  return typeof value === 'string' && value.trim().length > 0;
+}
+
+export function validateGuideApiResponse(raw: unknown): GuideApiResponse {
+  if (!isRecord(raw) || typeof raw.status !== 'string') {
+    throw new HaqApiError('validation', 'Received an unexpected response format from Haq server.');
+  }
+
+  if (raw.status === 'emergency') {
+    if (
+      !isNonEmptyString(raw.summary) ||
+      !isNonEmptyString(raw.safety_message) ||
+      !Array.isArray(raw.emergency_contacts) ||
+      !Array.isArray(raw.immediate_steps)
+    ) {
+      throw new HaqApiError('validation', 'Invalid emergency response shape from Haq server.');
+    }
+    return raw as unknown as GuideApiResponse;
+  }
+
+  if (raw.status === 'needs_clarification') {
+    if (
+      !isNonEmptyString(raw.problem_summary) ||
+      !isRecord(raw.clarifying_question) ||
+      !isNonEmptyString(raw.clarifying_question.question) ||
+      !Array.isArray(raw.clarifying_question.quick_options)
+    ) {
+      throw new HaqApiError('validation', 'Invalid clarification response shape from Haq server.');
+    }
+    return raw as unknown as GuideApiResponse;
+  }
+
+  if (
+    raw.status === 'guidance_ready' ||
+    raw.status === 'unverified_jurisdiction' ||
+    raw.status === 'insufficient_sources'
+  ) {
+    if (
+      !isNonEmptyString(raw.problem_summary) ||
+      typeof raw.what_this_means !== 'string' ||
+      typeof raw.what_to_do_first !== 'string' ||
+      !isRecord(raw.jurisdiction) ||
+      typeof raw.jurisdiction.verified !== 'boolean' ||
+      !isRecord(raw.recommended_route) ||
+      !isRecord(raw.draft_capability) ||
+      !isRecord(raw.human_referral) ||
+      !Array.isArray(raw.rights_and_options) ||
+      !Array.isArray(raw.workflow_steps) ||
+      !Array.isArray(raw.contacts) ||
+      !Array.isArray(raw.sources) ||
+      !Array.isArray(raw.limitations)
+    ) {
+      throw new HaqApiError('validation', 'Invalid guidance response shape from Haq server.');
+    }
+
+    const out = { ...raw } as Record<string, unknown>;
+    if (out.query_understanding !== undefined && !isRecord(out.query_understanding)) {
+      delete out.query_understanding;
+    }
+    if (out.orchestration_decision !== undefined && !isRecord(out.orchestration_decision)) {
+      delete out.orchestration_decision;
+    }
+    for (const arrField of [
+      'retrieved_passages',
+      'evidence_references',
+      'superseded_notices',
+      'discovered_sources',
+      'conflict_warnings',
+      'uncertainty_notes',
+      'document_checklist',
+    ]) {
+      if (out[arrField] !== undefined && !Array.isArray(out[arrField])) {
+        delete out[arrField];
+      }
+    }
+    return out as unknown as GuidanceResponse;
+  }
+
+  throw new HaqApiError('validation', 'Unsupported guidance status returned by Haq server.');
+}
+
 async function buildHttpError(res: Response, fallbackEn: string): Promise<HaqApiError> {
   const body = (await res.json().catch(() => ({}))) as { error?: unknown };
   const detail = typeof body.error === 'string' ? body.error : undefined;
@@ -208,7 +328,7 @@ async function buildHttpError(res: Response, fallbackEn: string): Promise<HaqApi
 export async function requestGuidance(
   payload: {
     message: string;
-    language: UILanguage;
+    language: UILanguage | 'hinglish';
     jurisdiction_hint?: { state?: string | null; district?: string | null };
     session_context?: Array<{ role: 'user' | 'assistant'; text: string }>;
     action_intent?: ActionIntent;
@@ -232,7 +352,8 @@ export async function requestGuidance(
   if (!res.ok) {
     throw await buildHttpError(res, 'Could not reach Haq server.');
   }
-  return (await res.json()) as GuideApiResponse;
+  const raw = await res.json();
+  return validateGuideApiResponse(raw);
 }
 
 export async function requestDraft(
@@ -317,6 +438,8 @@ export async function fetchSources(
     jurisdiction?: string;
     doc_type?: string;
     domain?: string;
+    include_universal?: boolean;
+    include_historical?: boolean;
   },
   opts?: { signal?: AbortSignal }
 ): Promise<LegalSourceDetail[]> {
@@ -325,6 +448,8 @@ export async function fetchSources(
   if (params?.jurisdiction) sp.set('jurisdiction', params.jurisdiction);
   if (params?.doc_type) sp.set('doc_type', params.doc_type);
   if (params?.domain) sp.set('domain', params.domain);
+  if (params?.include_universal) sp.set('include_universal', 'true');
+  if (params?.include_historical) sp.set('include_historical', 'true');
 
   const qs = sp.toString();
   const res = await fetchWithTimeout(`${API_BASE}/sources${qs ? `?${qs}` : ''}`, { signal: opts?.signal }, 15000);

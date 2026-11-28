@@ -68,7 +68,7 @@ function getJurisdictionLabel(code: string, isHi: boolean): string {
   if (code === 'IN-UP-LKO') {
     return isHi ? 'लखनऊ, उत्तर प्रदेश (IN-UP-LKO)' : 'Lucknow, UP (IN-UP-LKO)';
   }
-  return code;
+  return code.startsWith('IN-') ? `${isHi ? 'भारत क्षेत्र' : 'India'} (${code})` : code;
 }
 
 function computeDaysSince(dateIso?: string | null): number | null {
@@ -139,6 +139,8 @@ export function SourcesView({ lang }: Props) {
   const [jurisdiction, setJurisdiction] = useState('');
   const [docType, setDocType] = useState('');
   const [domain, setDomain] = useState('');
+  const [includeUniversal, setIncludeUniversal] = useState(false);
+  const [includeHistorical, setIncludeHistorical] = useState(false);
   const [domains, setDomains] = useState<DomainInfo[]>([]);
   const [sources, setSources] = useState<LegalSourceDetail[]>([]);
   const [loading, setLoading] = useState(true);
@@ -174,6 +176,8 @@ export function SourcesView({ lang }: Props) {
         jurisdiction: jurisdiction || undefined,
         doc_type: docType || undefined,
         domain: domain || undefined,
+        include_universal: includeUniversal || undefined,
+        include_historical: includeHistorical || undefined,
       },
       { signal: controller.signal }
     )
@@ -186,7 +190,7 @@ export function SourcesView({ lang }: Props) {
         if (!controller.signal.aborted) setLoading(false);
       });
     return () => controller.abort();
-  }, [debouncedQuery, jurisdiction, docType, domain, reloadNonce]);
+  }, [debouncedQuery, jurisdiction, docType, domain, includeUniversal, includeHistorical, reloadNonce]);
 
   function handleResetFilters() {
     setQuery('');
@@ -194,6 +198,8 @@ export function SourcesView({ lang }: Props) {
     setJurisdiction('');
     setDocType('');
     setDomain('');
+    setIncludeUniversal(false);
+    setIncludeHistorical(false);
   }
 
   return (
@@ -306,6 +312,27 @@ export function SourcesView({ lang }: Props) {
               </Select>
             )}
           </FormField>
+        </div>
+
+        <div className="flex flex-wrap gap-2" role="group" aria-label={isHi ? 'अतिरिक्त स्रोत संग्रह' : 'Extended source collections'}>
+          <Button
+            variant={includeUniversal ? 'primary' : 'secondary'}
+            size="sm"
+            aria-pressed={includeUniversal}
+            className="min-h-[44px] min-w-[44px]"
+            onClick={() => setIncludeUniversal((v) => !v)}
+          >
+            {isHi ? 'सभी विषय स्रोत शामिल करें (Universal)' : 'Include Universal Sources (All Subjects)'}
+          </Button>
+          <Button
+            variant={includeHistorical ? 'primary' : 'secondary'}
+            size="sm"
+            aria-pressed={includeHistorical}
+            className="min-h-[44px] min-w-[44px]"
+            onClick={() => setIncludeHistorical((v) => !v)}
+          >
+            {isHi ? 'ऐतिहासिक कानून दिखाएं (IPC / CrPC / IEA)' : 'Include Historical Laws (IPC / CrPC / IEA)'}
+          </Button>
         </div>
       </Card>
 

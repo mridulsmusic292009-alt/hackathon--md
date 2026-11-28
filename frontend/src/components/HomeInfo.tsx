@@ -161,12 +161,14 @@ export function HomeInfo({ lang, health, onQuickTopic }: Props) {
         <div className="mb-6 flex flex-col gap-1 sm:flex-row sm:items-end sm:justify-between">
           <div>
             <h2 id="haq-categories-title" className="text-xl font-extrabold text-[var(--haq-info)] sm:text-2xl">
-              {isHi ? 'आम नागरिक समस्याएं — विषय के अनुसार चुनें' : 'Common Citizen Issues — Browse by Topic'}
+              {isHi
+                ? 'वैकल्पिक लोकप्रिय उदाहरण — या ऊपर कोई भी समस्या लिखें'
+                : 'Optional Popular Shortcuts — Or Describe Any Problem Above'}
             </h2>
             <p className="text-sm text-[var(--haq-ink-muted)]">
               {isHi
-                ? 'किसी विषय पर क्लिक करके तुरंत मार्गदर्शन देखें, या ऊपर अपनी कोई भी समस्या लिखें।'
-                : 'Click any topic for instant guidance, or describe any other problem in the box above.'}
+                ? 'ये केवल त्वरित उदाहरण हैं। आप ऊपर बॉक्स में किसी भी विषय (किराया, पासपोर्ट, चालान, नोटिस, टैक्स या एक साथ कई समस्याएं) पर अपनी बात लिख सकते हैं।'
+                : 'These are purely optional shortcuts. You can describe any everyday, civic, legal, tax, property, or multi-part issue in the box above without choosing a category.'}
             </p>
           </div>
         </div>

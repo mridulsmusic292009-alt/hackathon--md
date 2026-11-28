@@ -6,6 +6,49 @@
 
 ---
 
+## Haq 2.0 Part 2B Changelog — Knowledge Management Admin Frontend
+
+1. **Isolated Internal Admin Console (`/admin`, `frontend/src/admin/*`, `frontend/src/main.tsx`):**
+   - Added lazy-loaded `AdminApp` strictly at `/admin` (`dist/assets/AdminApp-*.js`), leaving public citizen `/` routes, navigation, and bundle untouched.
+   - Integrated directly with backend `requireAdminAuth` (`HAQ_ADMIN_TOKEN` bearer authentication), handling `503` disabled-server states, `401` rejections, and tab-scoped `sessionStorage` cleanup with zero fake authentication.
+2. **Six Operational Management Sections:**
+   - **Overview (`OverviewSection.tsx`):** Real backend metrics (`total_sources`, `total_documents`, processed count, awaiting review, failed jobs, outdated/amendment count, last sync, jurisdiction snapshot, recent version changes) and `ConfirmDialog`-gated due monitoring trigger.
+   - **Source Registry & Source Details (`SourcesSection.tsx`):** Search, filters, pagination, responsive desktop table / mobile cards, Add/Edit source modal, Activate/Deactivate & Manual Sync confirmations, SSRF/official-domain validation feedback, and Source Details drawer (original URL, authority metadata, associated docs, job history, changes, errors).
+   - **Document Library & Version History (`DocumentsSection.tsx`):** Search, pagination, and 8-axis filtering (Central Govt, State, District, Department, Subject, Document Type, Processing Status, Verification Status); Document Details clearly separates Original Official Source provenance from Machine-Extracted Text and renders archived historical versions.
+   - **Ingestion Monitor (`JobsSection.tsx`):** Job history, counts, failure error summaries, job inspection modal, failed job retry (`POST /jobs/:jobId/retry`), manual ingestion trigger (`POST /ingest/:sourceId`), and due monitor runner (`POST /monitor/run`).
+   - **Knowledge Coverage (`CoverageSection.tsx`):** Central + 28 States + 8 UTs + District coverage matrix distinguishing registered/ingested/processed/awaiting-review/unassessed states with zero misleading `100%` coverage claims.
+   - **Admin Settings (`SettingsSection.tsx`):** Auth status, runtime backend health, security guardrail summary, and Sign Out.
+3. **Part 2B Verification & Docs:**
+   - Created [HAQ_PART2_FRONTEND_AUDIT.md](./HAQ_PART2_FRONTEND_AUDIT.md), [HAQ_PART2_ADMIN_DASHBOARD.md](./HAQ_PART2_ADMIN_DASHBOARD.md), [HAQ_PART2_FRONTEND_IMPLEMENTATION.md](./HAQ_PART2_FRONTEND_IMPLEMENTATION.md), and [HAQ_PART2_FRONTEND_TEST_REPORT.md](./HAQ_PART2_FRONTEND_TEST_REPORT.md).
+   - Added [part2b-admin-knowledge.e2e.mjs](../tests/e2e/specs/part2b-admin-knowledge.e2e.mjs) covering auth gating, source management, `v1 -> v2` versioning, job failures/retry, All-India coverage, public route isolation, and `390px`–`1440px` responsiveness (`7/7` E2E specs passing).
+
+---
+
+## Haq 2.0 Part 2A Changelog — Universal Knowledge Collection Backend
+
+- Added universal knowledge collection backend under `backend/src/collection/` (`sourceRegistry.js`, `extractors.js`, `quality.js`, `storage.js`, `pipeline.js`, `security.js`) plus `legal-knowledge/db/schema.sql` (`collection_sources`, `collection_documents`, `collection_document_versions`, `collection_ingestion_jobs`).
+- Implemented 20-field Zod `CollectionSourceSchema`, 6-tier `SOURCE_RELIABILITY_CLASSES`, 5 `DOCUMENT_STAGES`, and Central -> Uttar Pradesh -> Lucknow (`COL-UP-LKO-NIC`) jurisdiction seeding.
+- Built 12-step idempotent `ingestFromSource()` with 8 format extractors (`html`, `pdf`, `text`, `json`, `csv`, `xml`, `api`, `dataset`), anti-bot refusal, scanned PDF + pluggable `ocrAdapter`, 11 quality checks across 9 lifecycle statuses, and permanent historical version snapshots (`awaiting_review` safety rule).
+- Added SSRF/URL/MIME/size/timeout guards (`validateSafeSourceUrl`, `safeFetchResource`), `SourceMonitor` retry/backoff/404-deactivation, and `HAQ_ADMIN_TOKEN`-protected `/api/v1/admin/collection/*` routes (`backend/src/routes/adminCollection.js`).
+- Added deterministic 18-scenario suite (`tests/haq-part2a-knowledge-collection.test.js`) and Part 2A engineering documentation (`docs/HAQ_PART2_*.md`).
+
+---
+
+## Haq 2.0 Part 1A Changelog — Universal Intelligence Backend
+
+1. **Extensible Knowledge Contracts & Pluggable Providers (`backend/src/knowledge/contracts.js`, `backend/src/knowledge/providers.js`):**
+   - Formalized Zod contracts for `SourceMetadata`, `KnowledgeSource`, `JurisdictionContext`, `EvidenceReference`, `QueryUnderstanding`, `RetrievalRequest`, `RetrievalResult`, `OrchestrationDecision`, and `KnowledgeProvider`.
+   - Wrapped existing curated packs (`legacy_curated_packs`), universal hybrid index (`universal_hybrid_index`), and Part 2 external hook (`external_research_hook`) as modular `KnowledgeProvider` instances supporting runtime registration.
+2. **Universal Query Understanding & Central Orchestrator (`backend/src/understanding/universalQueryUnderstanding.js`, `backend/src/orchestration/universalOrchestrator.js`):**
+   - Extracts user intent, entities, people/institutions, dates/circumstances, jurisdiction, missing info, open-ended `connected_issues`, urgency, required knowledge/evidence, and `needs_current_information` with zero fixed topic enum.
+   - Added 7-action `OrchestrationDecision` with `Promise.allSettled` provider fault isolation and core Gemini payload failover verification in `orchestrator.js`.
+   - Configurable Gemini timeout/retry controls (`GEMINI_TIMEOUT_MS`, `GEMINI_MAX_RETRIES`) and `withTimeout()` protection in `backend/src/ai/gemini.js`.
+3. **Part 1A Deliverables & Verification:**
+   - Created [HAQ_PART1_BACKEND_AUDIT.md](./HAQ_PART1_BACKEND_AUDIT.md), [HAQ_PART1_BACKEND_ARCHITECTURE.md](./HAQ_PART1_BACKEND_ARCHITECTURE.md), [HAQ_PART1_BACKEND_MIGRATION.md](./HAQ_PART1_BACKEND_MIGRATION.md), and [HAQ_PART1_BACKEND_TEST_REPORT.md](./HAQ_PART1_BACKEND_TEST_REPORT.md).
+   - Added [haq-part1a-universal-backend.test.js](../tests/haq-part1a-universal-backend.test.js) covering all 15 Part 1A scenarios (`50/50` passing across 9 suites in `npm test`; `40/40` API E2E subtests passing).
+
+---
+
 ## Prompt 5 Changelog — Universal Knowledge & Retrieval Engine (v3)
 
 1. **Universal Source Registry & All-India Coverage (`backend/src/knowledge/registry.js`, `legal-knowledge/registry/jurisdictions_india.json`, `legal-knowledge/universal/`):**
@@ -68,9 +111,8 @@ Building on Prompt 1 (core UP/Central RAG + safety foundation) and Prompt 2 (Dom
 
 ---
 
-## Current Verification Snapshot (Prompt 4)
-- **Automated Unit & Integration Tests (`npm test`):** **33/33** passing across 7 suites (`tests/api.test.js`, `tests/privacy.test.js`, `tests/rag-validator.test.js`, `tests/safety.test.js`, `tests/workflows.test.js`, `tests/universal-platform.test.js`, `tests/prompt3-fixes-and-features.test.js`) in `2211ms`.
-- **Real-Browser CDP & API E2E Suite (`node tests/e2e/run.mjs`):** **5/5** specs (**64/64** tests) passing across `360, 390, 430, 768, 1024, 1366, 1440px` in Hindi & English (`0` overflow or contrast warnings; **60 screenshots** saved in `docs/screenshots/`).
-- **Frontend Production Build (`npm run build:frontend`):** TypeScript check (`tsc -b`) + Vite PWA bundle (`vite build`) exited `0` (`32.16 kB` CSS, `496.05 kB` JS, `dist/sw.js` and `dist/manifest.webmanifest` generated; `0` secret matches in `frontend/dist/assets/*`).
-- **Live Gemini Browser Check:** `ai_mode: "gemini_live"`, failover to `gemini-3.5-flash-lite`, `0` console/page errors, `0` a11y/contrast warnings.
-- **Remaining Operational Limits:** Verified state procedures cover **Central Government** and **Uttar Pradesh (Lucknow)**; `DATABASE_URL` is unset (running on curated local JSON RAG); physical microphone/speaker acoustics and native OS print dialogs require manual confirmation on an audio-equipped desktop/mobile device.
+## Current Verification Snapshot (Part 2A + Part 2B)
+- **Automated Unit & Integration Tests (`npm test`):** **54/54** passing across 10 suites (`tests/api.test.js`, `tests/privacy.test.js`, `tests/rag-validator.test.js`, `tests/safety.test.js`, `tests/workflows.test.js`, `tests/universal-platform.test.js`, `tests/prompt3-fixes-and-features.test.js`, `tests/universal-knowledge-engine.test.js`, `tests/haq-part1a-universal-backend.test.js`, `tests/haq-part2a-knowledge-collection.test.js`).
+- **Real-Browser CDP & API E2E Suite (`node tests/e2e/run.mjs`):** **7/7** specs passing across API tiers 1–3, UI contracts (`13/13`), UI journeys (`11/11` across `360–1440px` EN & HI with `0` overflow/contrast warnings), Part 1B Universal Frontend (`9/9`), and Part 2B Admin Knowledge Frontend (`8/8`).
+- **Frontend Production Build (`npm run build:frontend`):** TypeScript check (`tsc -b`) + Vite PWA bundle (`vite build`) exited `0` with code-split lazy `/admin` bundle (`dist/assets/AdminApp-*.js`).
+- **Remaining Operational Limits:** Live external `.gov.in` crawling depends on outbound network/DNS availability and portal `robots.txt`; `DATABASE_URL` falls back cleanly to local JSON when unset; admin authentication uses single-token `HAQ_ADMIN_TOKEN`.

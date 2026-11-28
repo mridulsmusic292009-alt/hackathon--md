@@ -56,8 +56,22 @@ export function createCaseFromGuidance(
 ): CitizenCase {
   const now = new Date().toISOString();
   const today = todayIsoDate();
-  const domains = (guidance.detected_issues || []).map((i) => i.domain).filter(Boolean);
-  const subIssues = (guidance.detected_issues || []).map((i) => i.sub_issue || '').filter(Boolean);
+  const domains = Array.from(
+    new Set([
+      ...(guidance.detected_issues || []).map((i) => i.domain).filter(Boolean),
+      ...(guidance.query_understanding?.connected_issues || [])
+        .map((c) => c.domain_hint || c.subject)
+        .filter((v): v is string => Boolean(v)),
+    ])
+  );
+  const subIssues = Array.from(
+    new Set([
+      ...(guidance.detected_issues || []).map((i) => i.sub_issue || '').filter(Boolean),
+      ...(guidance.query_understanding?.connected_issues || [])
+        .map((c) => c.sub_issue || c.subject)
+        .filter((v): v is string => Boolean(v)),
+    ])
+  );
 
   const initialTimeline: TimelineEntry[] = (guidance.workflow_steps || []).map((step) => ({
     id: makeId('step'),

@@ -55,6 +55,7 @@ interface Props {
   onChangeResponseMode: (mode: ResponseMode) => void;
   onOpenDraft: (draftType: string) => void;
   onFollowUp: (message: string, intent: ActionIntent) => void;
+  onClarifyJurisdiction?: (nextLocationChoice: string, followUpMessage: string) => void;
   onSaveToCases?: () => void;
   savedCaseId?: string | null;
   onOpenChecklist?: () => void;
@@ -103,6 +104,61 @@ function safeHttpUrl(url?: string | null): string | undefined {
   return /^(https?:)\/\//i.test(trimmed) ? trimmed : undefined;
 }
 
+function formatDynamicLabel(raw: string): string {
+  return raw
+    .replace(/[_-]+/g, ' ')
+    .replace(/\b\w/g, (ch) => ch.toUpperCase())
+    .trim();
+}
+
+function inferFollowUpIntent(text: string): ActionIntent {
+  const t = text.toLowerCase();
+  if (/\b(simpler|simple words|easy language|asan bhasha|aasaan)\b|आसान भाषा|सरल शब्दों/i.test(t)) {
+    return 'simpler';
+  }
+  if (/\b(summary|summarize|short version|in short|sankshipt)\b|संक्षेप|सारांश/i.test(t)) {
+    return 'summarize';
+  }
+  if (/\b(step\s*\d+|explain step|what does step|kadam\s*\d+)\b|कदम\s*\d+/i.test(t)) {
+    return 'explain_step';
+  }
+  if (/\b(actually|wrong|correction|not what i meant|instead)\b|गलत|सुधार/i.test(t)) {
+    return 'correct';
+  }
+  return 'add_detail';
+}
+
+function evaluateSourceGroundStatus(src: {
+  issuing_authority?: string;
+  official_url?: string;
+  last_verified_at?: string;
+  amendment_status?: string;
+}) {
+  const hasUrl = Boolean(safeHttpUrl(src.official_url));
+  const hasAuthority = Boolean(src.issuing_authority && src.issuing_authority.trim().length > 0);
+  const parsedMs = src.last_verified_at ? Date.parse(src.last_verified_at) : Number.NaN;
+  const daysSince = Number.isFinite(parsedMs)
+    ? Math.floor((Date.now() - parsedMs) / (1000 * 60 * 60 * 24))
+    : null;
+  const isStale = daysSince === null || daysSince > 180;
+  const isActive = src.amendment_status !== 'repealed' && src.amendment_status !== 'superseded';
+  const isGrounded = hasUrl && hasAuthority && isActive;
+  return {
+    isGrounded,
+    isStale,
+    isVerified: isGrounded && !isStale,
+    daysSince,
+  };
+}
+
+const LOCAL_TIER_LABELS: Record<string, { hi: string; en: string }> = {
+  panchayat: { hi: 'ग्राम पंचायत / ब्लॉक स्तर', en: 'Gram Panchayat / Block Tier' },
+  municipal: { hi: 'नगर निगम / स्थानीय निकाय', en: 'Municipal / Urban Local Body' },
+  district: { hi: 'जिला / तहसील प्रशासन', en: 'District / Tehsil Administration' },
+  court_tribunal: { hi: 'न्यायालय / अधिकरण', en: 'Court / Tribunal' },
+  public_authority: { hi: 'सार्वजनिक प्राधिकरण', en: 'Public Authority' },
+};
+
 export function GuidanceView({
   data,
   lang,
@@ -111,6 +167,7 @@ export function GuidanceView({
   onChangeResponseMode,
   onOpenDraft,
   onFollowUp,
+  onClarifyJurisdiction,
   onSaveToCases,
   savedCaseId,
   onOpenChecklist,
@@ -134,11 +191,59 @@ export function GuidanceView({
   const prevDataRef = useRef<GuidanceResponse>(data);
   const wasLoadingRef = useRef(loading);
   const copyTimerRef = useRef<number | null>(null);
+  const followUpInputRef = useRef<HTMLInputElement | null>(null);
 
   const sourceMap = useMemo(
     () => new Map(data.sources.map((src) => [src.id, src])),
     [data.sources]
   );
+
+  const passagesBySourceId = useMemo(() => {
+    const map = new Map<string, NonNullable<GuidanceResponse['retrieved_passages']>[number]>();
+    for (const p of data.retrieved_passages ?? []) {
+      if (p.source_id && !map.has(p.source_id)) {
+        map.set(p.source_id, p);
+      }
+    }
+    return map;
+  }, [data.retrieved_passages]);
+
+  const combinedIssues = useMemo(() => {
+    const isUnverifiedOtherState =
+      !data.jurisdiction.verified && data.jurisdiction.state !== 'uttar_pradesh';
+    const sanitizeTitle = (title: string) =>
+      isUnverifiedOtherState ? title.replace(/\s*\(UP[^)]*\)/gi, '').trim() : title;
+    const sanitizeSummary = (summary: string) =>
+      isUnverifiedOtherState &&
+      /\b(up|jan sunwai|1076|sspy|fcs\.up|bhulekh|rccms|edistrict\.up|uplabour)\b|यूपी|जनसुनवाई/i.test(summary)
+        ? isHi
+          ? `${data.jurisdiction.state || 'आपके राज्य'} के राज्य-स्तरीय पोर्टल सत्यापित नहीं हैं; नीचे केवल सत्यापित केंद्रीय व DLSA (15100) विकल्प देखें।`
+          : `State portals for ${data.jurisdiction.state || 'your state'} are unverified; see verified Central & DLSA (15100) options below.`
+        : summary;
+
+    const base = (data.detected_issues ?? []).map((issue) => ({
+      ...issue,
+      title: sanitizeTitle(issue.title),
+      summary: sanitizeSummary(issue.summary),
+    }));
+    const seenKeys = new Set(
+      base.map((i) => (i.sub_issue || i.domain || i.title).toLowerCase())
+    );
+    for (const ci of data.query_understanding?.connected_issues ?? []) {
+      const key = (ci.sub_issue || ci.subject || (isHi ? ci.title_hi : ci.title_en)).toLowerCase();
+      if (seenKeys.has(key)) continue;
+      seenKeys.add(key);
+      base.push({
+        domain: ci.domain_hint || ci.subject,
+        sub_issue: ci.sub_issue || ci.subject,
+        title: sanitizeTitle(isHi ? ci.title_hi : ci.title_en),
+        summary: sanitizeSummary((isHi ? ci.summary_hi : ci.summary_en) || ''),
+        recommended_route: '',
+        source_ids: [],
+      });
+    }
+    return base;
+  }, [data.detected_issues, data.query_understanding?.connected_issues, data.jurisdiction.verified, data.jurisdiction.state, isHi]);
 
   const deduplicatedNotes = useMemo(() => {
     const seen = new Set<string>();
@@ -279,7 +384,7 @@ export function GuidanceView({
     setFollowUpError(null);
     submittedDataRef.current = data;
     pendingFollowUpClearRef.current = true;
-    onFollowUp(trimmed, 'explain_step');
+    onFollowUp(trimmed, inferFollowUpIntent(trimmed));
   }
 
   async function handleCopyScript(stepNumber: number, scriptText: string) {
@@ -349,13 +454,14 @@ export function GuidanceView({
     }
     return ids.map((id) => {
       const src = sourceMap.get(id);
+      const groundStatus = src ? evaluateSourceGroundStatus(src) : null;
       return (
         <SourceRefTag
           key={id}
           sourceId={id}
           label={src ? src.title : id}
           href={safeHttpUrl(src?.official_url)}
-          verified={Boolean(src)}
+          verified={Boolean(groundStatus?.isVerified)}
         />
       );
     });
@@ -366,17 +472,49 @@ export function GuidanceView({
   const hasLangMismatch =
     (isHi && data.language === 'en') || (!isHi && data.language !== 'en');
 
-  const jurisdictionLabel = data.jurisdiction.verified
-    ? data.jurisdiction.state === 'uttar_pradesh'
-      ? isHi
-        ? `सत्यापित क्षेत्र: उत्तर प्रदेश (${data.jurisdiction.district || 'लखनऊ'})`
-        : `Verified: Uttar Pradesh (${data.jurisdiction.district || 'Lucknow'})`
+  const isUnknownJurisdiction = data.jurisdiction.level === 'unknown';
+  const jurisdictionBadgeTone: 'safe' | 'warn' | 'info' = !data.jurisdiction.verified || isUnknownJurisdiction
+    ? 'warn'
+    : data.jurisdiction.state && data.jurisdiction.state !== 'uttar_pradesh'
+      ? 'info'
+      : 'safe';
+
+  const jurisdictionLabel = isUnknownJurisdiction
+    ? isHi
+      ? 'क्षेत्र अनिर्दिष्ट — अखिल भारतीय / सामान्य मार्गदर्शन'
+      : 'Jurisdiction Not Specified — All-India Guidance'
+    : data.jurisdiction.verified
+      ? data.jurisdiction.state === 'uttar_pradesh'
+        ? isHi
+          ? `सत्यापित क्षेत्र: उत्तर प्रदेश (${data.jurisdiction.district || 'लखनऊ'})`
+          : `Verified: Uttar Pradesh (${data.jurisdiction.district || 'Lucknow'})`
+        : data.jurisdiction.state
+          ? isHi
+            ? `केंद्रीय कानून लागू · ${data.jurisdiction.state} (स्थानीय दफ्तर जांचें)`
+            : `Central Law Applies · ${data.jurisdiction.state} (Confirm local office)`
+          : isHi
+            ? 'सत्यापित क्षेत्र: केंद्र सरकार (अखिल भारतीय)'
+            : 'Verified: Central / All-India'
       : isHi
-        ? 'सत्यापित क्षेत्र: केंद्र सरकार (भारत)'
-        : 'Verified: Central Government (India)'
-    : isHi
-      ? `असत्यापित राज्य: ${data.jurisdiction.state || 'अन्य'}`
-      : `Unverified State: ${data.jurisdiction.state || 'Other'}`;
+        ? `असत्यापित राज्य: ${data.jurisdiction.state || 'अन्य'}`
+        : `State Rules Unverified: ${data.jurisdiction.state || 'Other'}`;
+
+  const localTierKey =
+    data.jurisdiction.local_tier ||
+    data.query_understanding?.applicable_jurisdiction?.local_tier ||
+    null;
+  const localTierLabel = localTierKey
+    ? LOCAL_TIER_LABELS[localTierKey]?.[lang] ?? formatDynamicLabel(localTierKey)
+    : null;
+  const missingInfoList = data.query_understanding?.missing_information ?? [];
+  const needsCurrentInfo = Boolean(
+    data.query_understanding?.required_knowledge_and_evidence?.needs_current_information ||
+      data.orchestration_decision?.action === 'request_external_research'
+  );
+  const retrievalErrors = data.orchestration_decision?.retrieval_errors ?? [];
+  const supersededNotices = data.superseded_notices ?? [];
+  const conflictWarnings = data.conflict_warnings ?? [];
+  const discoveredSources = data.discovered_sources ?? [];
 
   const piiLabel =
     data.redacted_pii_types && data.redacted_pii_types.length > 0
@@ -496,8 +634,8 @@ export function GuidanceView({
           urgent={false}
           title={
             isHi
-              ? 'इस विषय के लिए सीमित सत्यापित स्रोत उपलब्ध हैं'
-              : 'Limited Verified Sources for This Specific Query'
+              ? 'इस विशिष्ट स्थिति के लिए सीमित सत्यापित स्रोत उपलब्ध हैं'
+              : 'Limited Verified Local Sources for This Specific Query'
           }
           actions={
             <a
@@ -511,8 +649,8 @@ export function GuidanceView({
         >
           <p>
             {isHi
-              ? 'यह प्रश्न हक़ के पूर्व-सत्यापित विषय पैक के दायरे से बाहर है। नीचे सत्यापित सामान्य RTI, जन-शिकायत (CPGRAMS) और मुफ्त कानूनी सहायता (DLSA 15100) के रास्ते दिए गए हैं।'
-              : 'This query falls outside Haq’s pre-verified topic packs. Verified general RTI, public grievance (CPGRAMS), and Free Legal Aid (DLSA 15100) routes are provided below.'}
+              ? 'इस विशिष्ट प्रश्न के लिए सटीक स्थानीय नियम अभी हक़ के सत्यापित डेटाबेस में शामिल नहीं हैं, इसलिए हक़ कोई अनुमान नहीं लगाता। नीचे सत्यापित सामान्य जन-शिकायत (जनसुनवाई / CPGRAMS), RTI, मुफ्त कानूनी सहायता (DLSA 15100) और खोजे गए आधिकारिक लिंक दिए गए हैं।'
+              : 'Haq’s verified source index does not yet cover specific local rules for this exact scenario, so Haq avoids guessing. Verified All-India grievance, RTI, Free Legal Aid (DLSA 15100) routes, and any unverified official portals are shown below.'}
           </p>
         </AlertBanner>
       )}
@@ -524,16 +662,25 @@ export function GuidanceView({
           <div className="flex flex-wrap items-center gap-2">
             <StatusBadge
               size="sm"
-              tone={data.jurisdiction.verified ? 'safe' : 'warn'}
+              tone={jurisdictionBadgeTone}
               icon={
-                data.jurisdiction.verified ? (
+                jurisdictionBadgeTone === 'safe' ? (
                   <ShieldCheck className="h-4 w-4" strokeWidth={1.85} />
+                ) : jurisdictionBadgeTone === 'info' ? (
+                  <Info className="h-4 w-4" strokeWidth={1.85} />
                 ) : (
                   <AlertTriangle className="h-4 w-4" strokeWidth={1.85} />
                 )
               }
               label={jurisdictionLabel}
             />
+            {localTierLabel && (
+              <StatusBadge
+                size="sm"
+                tone="info"
+                label={localTierLabel}
+              />
+            )}
             <StatusBadge
               size="sm"
               tone="neutral"
@@ -706,14 +853,206 @@ export function GuidanceView({
         )}
 
         {/* 1. Understanding Your Problem */}
-        <div className="space-y-1.5">
+        <div className="space-y-2">
           <h2 className="text-xl font-bold leading-snug text-[var(--haq-ink)]">
             {isHi ? 'हक़ ने क्या समझा' : 'Understanding Your Problem'}
           </h2>
           <p className="max-w-[var(--haq-measure-prose)] text-base font-semibold leading-relaxed text-[var(--haq-ink)] sm:text-lg">
             {data.problem_summary}
           </p>
+          {data.query_understanding &&
+            (data.query_understanding.script_language === 'hinglish' ||
+              data.query_understanding.people_and_institutions.length > 0 ||
+              data.query_understanding.dates_and_circumstances.length > 0) && (
+              <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                {data.query_understanding.script_language === 'hinglish' && (
+                  <StatusBadge
+                    size="sm"
+                    tone="info"
+                    label={isHi ? 'Hinglish समझा गया' : 'Hinglish understood'}
+                  />
+                )}
+                {data.query_understanding.people_and_institutions.slice(0, 4).map((inst) => (
+                  <StatusBadge
+                    key={inst}
+                    size="sm"
+                    tone="neutral"
+                    label={formatDynamicLabel(inst)}
+                  />
+                ))}
+                {data.query_understanding.dates_and_circumstances.slice(0, 3).map((dt) => (
+                  <StatusBadge key={dt} size="sm" tone="neutral" label={dt} />
+                ))}
+              </div>
+            )}
         </div>
+
+        {/* Missing Information & Jurisdiction Clarification Panel */}
+        {(missingInfoList.length > 0 || isUnknownJurisdiction) && (
+          <InfoPanel
+            tone="warn"
+            headingLevel="h3"
+            icon={<Info className="h-5 w-5 text-[var(--haq-warn)]" strokeWidth={1.85} />}
+            title={
+              isHi
+                ? 'कौन सी जानकारी अभी अधूरी है (जोड़ने पर सटीकता बढ़ेगी)'
+                : 'What Information Is Missing (Optional Details to Sharpen Guidance)'
+            }
+          >
+            {missingInfoList.length > 0 ? (
+              <ul className="list-disc space-y-1 pl-5 text-sm text-[var(--haq-ink)]">
+                {missingInfoList.map((item, idx) => (
+                  <li key={idx}>{item}</li>
+                ))}
+              </ul>
+            ) : (
+              <p className="text-sm text-[var(--haq-ink)]">
+                {isHi
+                  ? 'यदि आप अपना राज्य या संबंधित सरकारी स्तर बताएं तो अधिक सटीक पोर्टल दिखाया जा सकता है।'
+                  : 'Sharing your state or whether the office is Central or State helps narrow down the exact portal.'}
+              </p>
+            )}
+
+            <div className="no-print flex flex-wrap gap-2 pt-1">
+              {isUnknownJurisdiction && onClarifyJurisdiction && (
+                <>
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    disabled={loading}
+                    onClick={() =>
+                      onClarifyJurisdiction(
+                        'uttar_pradesh',
+                        isHi
+                          ? 'मेरा मामला उत्तर प्रदेश (लखनऊ) से संबंधित है।'
+                          : 'My issue is in Uttar Pradesh (Lucknow).'
+                      )
+                    }
+                  >
+                    {isHi ? 'उत्तर प्रदेश (लखनऊ)' : 'Uttar Pradesh (Lucknow)'}
+                  </Button>
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    disabled={loading}
+                    onClick={() =>
+                      onClarifyJurisdiction(
+                        'central',
+                        isHi
+                          ? 'यह केंद्र सरकार / अखिल भारतीय विभाग से संबंधित है।'
+                          : 'This involves a Central Government / All-India office.'
+                      )
+                    }
+                  >
+                    {isHi ? 'केंद्र सरकार' : 'Central Government'}
+                  </Button>
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    disabled={loading}
+                    onClick={() =>
+                      onClarifyJurisdiction(
+                        'other_state',
+                        isHi ? 'यह उत्तर प्रदेश से बाहर अन्य राज्य का मामला है।' : 'This is in another state outside Uttar Pradesh.'
+                      )
+                    }
+                  >
+                    {isHi ? 'अन्य राज्य (यूपी से बाहर)' : 'Another State (Outside UP)'}
+                  </Button>
+                </>
+              )}
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={() => {
+                  followUpInputRef.current?.scrollIntoView({ block: 'center' });
+                  followUpInputRef.current?.focus();
+                }}
+              >
+                {isHi ? 'नीचे विवरण जोड़ें' : 'Add details below'}
+              </Button>
+            </div>
+          </InfoPanel>
+        )}
+
+        {/* Current-Information & Retrieval Fallback Disclosures */}
+        {needsCurrentInfo && (
+          <AlertBanner
+            tone="info"
+            urgent={false}
+            title={
+              isHi
+                ? 'वर्तमान / नवीनतम दरें और नियम आधिकारिक पोर्टल पर जांचें'
+                : 'Confirm Current Rates, Fees & Recent Circulars on Official Portals'
+            }
+          >
+            <p>
+              {isHi
+                ? 'आपके प्रश्न में वर्तमान दर, शुल्क या नवीनतम सरकारी नियम शामिल हैं। हक़ स्थिर या पुराने आंकड़ों का अनुमान नहीं लगाता — सटीक वर्तमान जानकारी नीचे दिए आधिकारिक पोर्टल पर अवश्य देखें।'
+                : data.query_understanding?.required_knowledge_and_evidence?.current_info_reason ||
+                  'Your question depends on current rates, deadlines, or updated circulars. Confirm exact latest figures directly on the official portal.'}
+            </p>
+          </AlertBanner>
+        )}
+
+        {retrievalErrors.length > 0 && (
+          <AlertBanner
+            tone="info"
+            urgent={false}
+            title={
+              isHi
+                ? 'कुछ ज्ञान-स्रोतों में अस्थायी बाधा आई'
+                : 'Partial Knowledge-Source Notice'
+            }
+          >
+            <p>
+              {isHi
+                ? 'एक स्रोत संग्रह अस्थायी रूप से उपलब्ध नहीं था; यह उत्तर अन्य सत्यापित स्रोतों से तैयार किया गया है।'
+                : 'One knowledge collection returned a temporary error; guidance below is grounded in remaining verified sources.'}
+            </p>
+          </AlertBanner>
+        )}
+
+        {/* Superseded Laws & Conflict Warnings */}
+        {supersededNotices.length > 0 && (
+          <AlertBanner
+            tone="warn"
+            urgent={false}
+            title={
+              isHi
+                ? 'पुराने कानून / पोर्टल में बदलाव की सूचना (BNS / BNSS / BSA 2023)'
+                : 'Updated Law / Portal Transition Notice'
+            }
+          >
+            <ul className="list-disc space-y-1 pl-4">
+              {supersededNotices.map((notice) => (
+                <li key={notice.historical_source_id}>
+                  {isHi ? notice.explanation_hi : notice.explanation_en}
+                </li>
+              ))}
+            </ul>
+          </AlertBanner>
+        )}
+
+        {conflictWarnings.length > 0 && (
+          <AlertBanner
+            tone="warn"
+            urgent={false}
+            title={isHi ? 'स्रोत समीक्षा चेतावनी' : 'Source Conflict Flagged for Review'}
+          >
+            <ul className="list-disc space-y-1 pl-4">
+              {conflictWarnings.map((cw, idx) => (
+                <li key={cw.id || idx}>
+                  {(isHi ? cw.summary_hi : cw.summary_en) ||
+                    cw.description ||
+                    (isHi
+                      ? 'संबंधित स्रोतों में भिन्न विवरण चिह्नित किया गया है — आधिकारिक पोर्टल से पुष्टि करें।'
+                      : 'Potentially conflicting source details flagged — verify directly on the official portal.')}
+                </li>
+              ))}
+            </ul>
+          </AlertBanner>
+        )}
 
         {/* Verification Summary Badges & Epistemic Hierarchy */}
         {data.verification_summary && (
@@ -803,33 +1142,37 @@ export function GuidanceView({
         )}
 
         {/* Multi-Issue Breakdown Cards */}
-        {data.detected_issues && data.detected_issues.length > 1 && (
+        {combinedIssues.length > 1 && (
           <Card surface="muted" padding="md" className="space-y-3">
             <h3 className="flex items-center gap-2 text-base font-bold text-[var(--haq-ink)]">
               <Layers className="h-5 w-5 shrink-0 text-[var(--haq-accent)]" strokeWidth={1.85} aria-hidden="true" />
               <span>
                 {isHi
-                  ? `आपकी समस्या में ${data.detected_issues.length} अलग पहलू पहचाने गए`
-                  : `${data.detected_issues.length} Separate Concerns Identified`}
+                  ? `आपकी समस्या में ${combinedIssues.length} अलग पहलू पहचाने गए`
+                  : `${combinedIssues.length} Connected Issues Identified`}
               </span>
             </h3>
             <div className="grid gap-3 sm:grid-cols-2">
-              {data.detected_issues.map((issue, i) => (
-                <Card key={i} surface="default" padding="sm" className="min-w-0 space-y-2">
+              {combinedIssues.map((issue, i) => (
+                <Card key={`${issue.domain}-${issue.sub_issue || i}`} surface="default" padding="sm" className="min-w-0 space-y-2">
                   <p className="text-base font-bold leading-snug text-[var(--haq-ink)]">
                     {issue.title}
                   </p>
-                  <p className="text-sm leading-relaxed text-[var(--haq-ink-muted)]">
-                    {issue.summary}
-                  </p>
+                  {issue.summary && (
+                    <p className="text-sm leading-relaxed text-[var(--haq-ink-muted)]">
+                      {issue.summary}
+                    </p>
+                  )}
                   {issue.recommended_route && (
                     <div>
                       <StatusBadge size="sm" tone="accent" label={issue.recommended_route} />
                     </div>
                   )}
-                  <div className="flex flex-wrap gap-1.5 pt-0.5">
-                    {renderSourceTags(issue.source_ids)}
-                  </div>
+                  {issue.source_ids.length > 0 && (
+                    <div className="flex flex-wrap gap-1.5 pt-0.5">
+                      {renderSourceTags(issue.source_ids)}
+                    </div>
+                  )}
                 </Card>
               ))}
             </div>
@@ -1092,6 +1435,18 @@ export function GuidanceView({
               {isHi ? 'कदम 1 समझाएं' : 'Explain step 1'}
             </Button>
           )}
+          <Button
+            variant="secondary"
+            size="md"
+            disabled={loading}
+            onClick={() => {
+              followUpInputRef.current?.scrollIntoView({ block: 'center' });
+              followUpInputRef.current?.focus();
+            }}
+            leftIcon={<MessageCircle className="h-4 w-4" strokeWidth={1.85} />}
+          >
+            {isHi ? 'विवरण / राज्य जोड़ें' : 'Add detail / location'}
+          </Button>
           {hasLangMismatch && (
             <Button
               variant="secondary"
@@ -1127,6 +1482,7 @@ export function GuidanceView({
               >
                 {(a11yProps) => (
                   <Input
+                    ref={followUpInputRef}
                     {...a11yProps}
                     type="text"
                     maxLength={1000}
@@ -1195,7 +1551,7 @@ export function GuidanceView({
                 onClick={() => onOpenDraft(dt)}
                 leftIcon={<FileText className="h-5 w-5" strokeWidth={1.85} />}
               >
-                {DRAFT_LABELS[dt]?.[lang] || dt}
+                {DRAFT_LABELS[dt]?.[lang] || formatDynamicLabel(dt)}
               </Button>
             ))}
           </div>
@@ -1324,57 +1680,154 @@ export function GuidanceView({
             <span>{isHi ? 'आधिकारिक स्रोत (Sources)' : 'Official Sources'}</span>
           </h2>
           <ul className="space-y-3">
-            {data.sources.map((src) => (
+            {data.sources.map((src) => {
+              const ground = evaluateSourceGroundStatus(src);
+              const matchedPassage = passagesBySourceId.get(src.id);
+              const passageExcerpt = matchedPassage
+                ? isHi
+                  ? matchedPassage.excerpt_hi || matchedPassage.excerpt_en
+                  : matchedPassage.excerpt_en
+                : '';
+              return (
+                <li
+                  key={src.id}
+                  className="min-w-0 space-y-2 rounded-[var(--haq-radius-md)] border border-[var(--haq-border)] bg-[var(--haq-surface-muted)] p-3.5"
+                >
+                  <div className="flex flex-wrap items-start justify-between gap-2">
+                    <h3 className="min-w-0 text-base font-bold leading-snug text-[var(--haq-ink)]">
+                      {src.title}
+                    </h3>
+                    <StatusBadge
+                      size="sm"
+                      tone={ground.isVerified ? 'safe' : 'warn'}
+                      icon={
+                        ground.isVerified ? (
+                          <ShieldCheck className="h-4 w-4" strokeWidth={1.85} />
+                        ) : (
+                          <AlertTriangle className="h-4 w-4" strokeWidth={1.85} />
+                        )
+                      }
+                      label={
+                        ground.isVerified
+                          ? isHi
+                            ? `सत्यापित: ${src.last_verified_at}`
+                            : `Verified: ${src.last_verified_at}`
+                          : src.last_verified_at
+                            ? isHi
+                              ? `पुनः जांचें: ${src.last_verified_at}`
+                              : `Recheck Needed: ${src.last_verified_at}`
+                            : isHi
+                              ? 'अपूर्ण स्रोत विवरण'
+                              : 'Unverified Source Metadata'
+                      }
+                    />
+                  </div>
+                  <div className="space-y-1 text-xs leading-relaxed text-[var(--haq-ink-muted)]">
+                    <p>
+                      {src.section_or_page} · {src.jurisdiction}
+                      {src.effective_date ? (
+                        <>
+                          {' · '}
+                          <strong className="text-[var(--haq-ink)]">
+                            {isHi ? 'प्रभावी तिथि: ' : 'Effective: '}
+                          </strong>
+                          {src.effective_date}
+                        </>
+                      ) : null}
+                    </p>
+                    <p>
+                      <strong className="text-[var(--haq-ink)]">
+                        {isHi ? 'जारीकर्ता प्राधिकारी: ' : 'Issuing authority: '}
+                      </strong>
+                      {src.issuing_authority}
+                      {src.act_or_notification_no ? (
+                        <>
+                          {' · '}
+                          <strong className="text-[var(--haq-ink)]">
+                            {isHi ? 'अधिनियम / अधिसूचना: ' : 'Act / Notification No.: '}
+                          </strong>
+                          {src.act_or_notification_no}
+                        </>
+                      ) : null}
+                      {' · '}
+                      <strong className="text-[var(--haq-ink)]">
+                        {isHi ? 'स्थिति: ' : 'Status: '}
+                      </strong>
+                      {src.amendment_status}
+                    </p>
+                  </div>
+                  {passageExcerpt && (
+                    <blockquote className="rounded-[var(--haq-radius-sm)] border-l-2 border-[var(--haq-info)] bg-[var(--haq-surface)] px-3 py-2 text-xs leading-relaxed text-[var(--haq-ink)]">
+                      {matchedPassage?.section ? (
+                        <span className="mb-0.5 block font-bold text-[var(--haq-info)]">
+                          {matchedPassage.section}
+                        </span>
+                      ) : null}
+                      {passageExcerpt}
+                    </blockquote>
+                  )}
+                  <div className="min-w-0">
+                    <SourceRefTag
+                      sourceId={src.id}
+                      label={src.official_url}
+                      href={safeHttpUrl(src.official_url)}
+                      verified={ground.isVerified}
+                    />
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+        </Card>
+      )}
+
+      {/* Unverified Newly Discovered Official-Domain Portals (Kept Strictly Separate from Verified Sources) */}
+      {discoveredSources.length > 0 && (
+        <Card as="section" padding="lg" className="space-y-3 border-[var(--haq-warn-border)]">
+          <h2 className="flex items-center gap-2 text-xl font-bold leading-snug text-[var(--haq-ink)]">
+            <AlertTriangle className="h-5 w-5 shrink-0 text-[var(--haq-warn)]" strokeWidth={1.85} aria-hidden="true" />
+            <span>
+              {isHi
+                ? 'खोजे गए अतिरिक्त सरकारी पोर्टल (असत्यापित — स्वयं जांचें)'
+                : 'Additional Official-Domain Portals (Unverified — Confirm Directly)'}
+            </span>
+          </h2>
+          <p className="text-sm leading-relaxed text-[var(--haq-ink-muted)]">
+            {isHi
+              ? 'ये लिंक सरकारी डोमेन (.gov.in / .nic.in) से खोजे गए हैं, लेकिन अभी हक़ टीम द्वारा कानूनी रूप से सत्यापित नहीं हैं।'
+              : 'These links point to official government domains (.gov.in / .nic.in) but are newly discovered and not yet verified by Haq.'}
+          </p>
+          <ul className="space-y-3">
+            {discoveredSources.map((ds) => (
               <li
-                key={src.id}
-                className="min-w-0 space-y-2 rounded-[var(--haq-radius-md)] border border-[var(--haq-border)] bg-[var(--haq-surface-muted)] p-3.5"
+                key={ds.source_id}
+                className="min-w-0 space-y-2 rounded-[var(--haq-radius-md)] border border-[var(--haq-warn-border)] bg-[var(--haq-warn-surface)] p-3.5 text-[var(--haq-warn-surface-ink)]"
               >
                 <div className="flex flex-wrap items-start justify-between gap-2">
                   <h3 className="min-w-0 text-base font-bold leading-snug text-[var(--haq-ink)]">
-                    {src.title}
+                    {ds.title}
                   </h3>
                   <StatusBadge
                     size="sm"
-                    tone="safe"
-                    icon={<ShieldCheck className="h-4 w-4" strokeWidth={1.85} />}
+                    tone="warn"
+                    icon={<AlertTriangle className="h-4 w-4" strokeWidth={1.85} />}
                     label={
-                      isHi
-                        ? `सत्यापित: ${src.last_verified_at}`
-                        : `Verified: ${src.last_verified_at}`
+                      isHi ? 'असत्यापित (नया खोजा गया)' : 'Unverified (Newly Discovered)'
                     }
                   />
                 </div>
-                <div className="space-y-1 text-xs leading-relaxed text-[var(--haq-ink-muted)]">
-                  <p>
-                    {src.section_or_page} · {src.jurisdiction}
-                  </p>
-                  <p>
-                    <strong className="text-[var(--haq-ink)]">
-                      {isHi ? 'जारीकर्ता प्राधिकारी: ' : 'Issuing authority: '}
-                    </strong>
-                    {src.issuing_authority}
-                    {src.act_or_notification_no ? (
-                      <>
-                        {' · '}
-                        <strong className="text-[var(--haq-ink)]">
-                          {isHi ? 'अधिनियम / अधिसूचना: ' : 'Act / Notification No.: '}
-                        </strong>
-                        {src.act_or_notification_no}
-                      </>
-                    ) : null}
-                    {' · '}
-                    <strong className="text-[var(--haq-ink)]">
-                      {isHi ? 'स्थिति: ' : 'Status: '}
-                    </strong>
-                    {src.amendment_status}
-                  </p>
-                </div>
+                {ds.summary && (
+                  <p className="text-xs leading-relaxed text-[var(--haq-ink)]">{ds.summary}</p>
+                )}
+                <p className="text-xs text-[var(--haq-ink-muted)]">
+                  {ds.issuing_authority} · {ds.jurisdiction_code}
+                </p>
                 <div className="min-w-0">
                   <SourceRefTag
-                    sourceId={src.id}
-                    label={src.official_url}
-                    href={safeHttpUrl(src.official_url)}
-                    verified
+                    sourceId={ds.source_id}
+                    label={ds.official_url}
+                    href={safeHttpUrl(ds.official_url)}
+                    verified={false}
                   />
                 </div>
               </li>

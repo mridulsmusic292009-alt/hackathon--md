@@ -201,3 +201,74 @@ CREATE TABLE IF NOT EXISTS source_conflicts (
 
 CREATE INDEX IF NOT EXISTS idx_universal_sources_jurisdiction ON universal_sources (jurisdiction_code, active_status, verification_status);
 CREATE INDEX IF NOT EXISTS idx_universal_sources_subjects ON universal_sources USING gin (subjects);
+
+-- Part 2A: Knowledge Collection Pipeline Tables
+CREATE TABLE IF NOT EXISTS collection_sources (
+    source_id TEXT PRIMARY KEY,
+    source_name TEXT NOT NULL,
+    official_url TEXT NOT NULL,
+    issuing_authority TEXT NOT NULL,
+    government_level TEXT NOT NULL,
+    country TEXT NOT NULL DEFAULT 'IN',
+    state TEXT,
+    district TEXT,
+    jurisdiction_code TEXT NOT NULL,
+    department TEXT NOT NULL,
+    subject TEXT NOT NULL,
+    source_type TEXT NOT NULL,
+    access_method TEXT NOT NULL,
+    update_frequency TEXT NOT NULL,
+    last_checked_at TIMESTAMPTZ,
+    last_successful_sync_at TIMESTAMPTZ,
+    reliability_class TEXT NOT NULL,
+    document_stage TEXT NOT NULL,
+    verification_status TEXT NOT NULL,
+    active BOOLEAN NOT NULL DEFAULT TRUE,
+    terms_and_restrictions TEXT NOT NULL DEFAULT '',
+    last_known_failure TEXT
+);
+
+CREATE TABLE IF NOT EXISTS collection_documents (
+    document_id TEXT PRIMARY KEY,
+    source_id TEXT NOT NULL REFERENCES collection_sources(source_id) ON DELETE CASCADE,
+    original_url TEXT NOT NULL,
+    document_title TEXT NOT NULL,
+    issuing_authority TEXT NOT NULL,
+    document_type TEXT NOT NULL,
+    publication_date DATE,
+    effective_date DATE,
+    expiry_date DATE,
+    retrieved_at TIMESTAMPTZ NOT NULL,
+    last_modified_at TIMESTAMPTZ,
+    document_version INTEGER NOT NULL DEFAULT 1,
+    content_hash TEXT NOT NULL,
+    language TEXT NOT NULL,
+    jurisdiction_code TEXT NOT NULL,
+    subject_tags TEXT[] NOT NULL DEFAULT '{}',
+    extraction_status TEXT NOT NULL,
+    supersession_status TEXT NOT NULL DEFAULT 'current',
+    verification_status TEXT NOT NULL DEFAULT 'awaiting_review',
+    content_text TEXT NOT NULL DEFAULT ''
+);
+
+CREATE TABLE IF NOT EXISTS collection_document_versions (
+    version_id TEXT PRIMARY KEY,
+    document_id TEXT NOT NULL REFERENCES collection_documents(document_id) ON DELETE CASCADE,
+    document_version INTEGER NOT NULL,
+    content_hash TEXT NOT NULL,
+    content_text TEXT NOT NULL,
+    verification_status TEXT NOT NULL,
+    archived_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS collection_ingestion_jobs (
+    job_id TEXT PRIMARY KEY,
+    source_id TEXT NOT NULL,
+    started_at TIMESTAMPTZ NOT NULL,
+    finished_at TIMESTAMPTZ NOT NULL,
+    retrieved_count INTEGER NOT NULL DEFAULT 0,
+    succeeded_count INTEGER NOT NULL DEFAULT 0,
+    failed_count INTEGER NOT NULL DEFAULT 0,
+    error_info TEXT,
+    status TEXT NOT NULL
+);

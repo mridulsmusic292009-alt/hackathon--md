@@ -224,47 +224,78 @@ function buildSystemInstruction(language, actionIntent, responseMode = 'detailed
     intentRule,
     'STRICT GROUNDING RULES:',
     '1. Do NOT restrict yourself to predefined categories. Understand any open-ended Indian civic, legal, scheme, tax, property, employment, consumer, local-body, or public-service question.',
-    '2. Base ALL legal rights, portals, helplines, timelines, and procedures EXCLUSIVELY on VERIFIED_SOURCES and VERIFIED_CONTACTS. If DISCOVERED_OFFICIAL_SOURCES are provided, clearly distinguish them as newly discovered unverified official links rather than verified statutes.',
-    '3. Cite ONLY exact SRC-* IDs from VERIFIED_SOURCES inside source_ids. Never put DIR-* or DISC-* IDs in source_ids and never invent an Act, section, helpline number, URL, fee, or timeline.',
+    '2. Base ALL legal rights, portals, helplines, timelines, and procedures EXCLUSIVELY on VERIFIED_SOURCES and VERIFIED_CONTACTS. Keep retrieved official facts clearly separated from plain-language model explanations; if DISCOVERED_OFFICIAL_SOURCES are provided, label them explicitly as unverified external portals.',
+    '3. Cite ONLY exact SRC-* IDs from VERIFIED_SOURCES inside source_ids. Never put DIR-* or DISC-* IDs in source_ids, never fabricate legal provisions or citations, and never claim unverified rules are legally verified.',
     '4. Use current Indian legal terminology effective 1 July 2024: BNS 2023 (replacing IPC 1860), BNSS 2023 (replacing CrPC 1973), and BSA 2023 (replacing Indian Evidence Act 1872). If HISTORICAL_CONTEXT notes older IPC/CrPC/IEA provisions, explain their transition clearly without treating repealed laws as current.',
     '5. If the citizen described MULTIPLE distinct problems, list EVERY distinct issue in detected_issues and address each separately in rights_and_options and workflow_steps.',
-    '6. Never guarantee any outcome (never promise an FIR, refund, job reinstatement, or benefit release) and never claim a complaint was submitted automatically.',
-    '7. Keep Central vs State vs District/Municipal/Panchayat portals strictly separate.',
-    '8. If an aspect is outside VERIFIED_SOURCES or for an unverified state, state that transparently in uncertainty_notes and recommend NALSA 15100 / DLSA / Tele-Law.',
-    '9. Output strictly valid JSON matching the schema.',
+    '6. Ask or highlight critical clarifying questions in uncertainty_notes when key jurisdiction, authority, or factual context is missing.',
+    '7. Never guarantee any outcome (never promise an FIR, refund, job reinstatement, or benefit release) and never claim a complaint was submitted automatically.',
+    '8. Keep Central vs State vs District/Municipal/Panchayat portals strictly separate.',
+    '9. If an aspect is outside VERIFIED_SOURCES, requires current/live updates, or is for an unverified state, state that limitation transparently in uncertainty_notes and recommend NALSA 15100 / DLSA / Tele-Law.',
+    '10. Output strictly valid JSON matching the schema.',
   ].join('\n');
 }
 
-async function runInteractionWithFailover({ modelCandidates, systemInstruction, inputPayload, responseFormat }) {
-  const ai = getClientV1();
+async function withTimeout(promise, timeoutMs, label) {
+  let timer = null;
+  const timeoutPromise = new Promise((_, reject) => {
+    timer = setTimeout(() => {
+      const err = new Error(`${label} timed out after ${timeoutMs}ms`);
+      err.code = 'GEMINI_TIMEOUT';
+      reject(err);
+    }, timeoutMs);
+  });
+  try {
+    return await Promise.race([promise, timeoutPromise]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
+async function runInteractionWithFailover({
+  modelCandidates,
+  systemInstruction,
+  inputPayload,
+  responseFormat,
+  clientOverride = null,
+  timeoutMs = config.geminiTimeoutMs,
+  maxRetries = config.geminiMaxRetries,
+}) {
+  const ai = clientOverride || getClientV1();
   if (!ai) {
     throw new Error('GEMINI_API_KEY is not configured');
   }
 
   usageMetrics.totalCalls += 1;
   let lastError = null;
+  const effectiveTimeout = Number.isFinite(timeoutMs) && timeoutMs > 0 ? timeoutMs : 15000;
+  const retryCap = Number.isFinite(maxRetries) && maxRetries >= 0 ? maxRetries : 1;
 
   for (let i = 0; i < modelCandidates.length; i += 1) {
     const modelName = modelCandidates[i];
     const isFallbackModel = i > 0;
-    const maxAttempts = isFallbackModel ? 2 : 1;
+    const maxAttempts = isFallbackModel ? Math.max(1, retryCap + 1) : 1;
 
     for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
       try {
         // Official Interactions API (v1): store: false opts out of server-side retention
-        const interaction = await ai.interactions.create(
-          {
-            model: modelName,
-            store: false,
-            system_instruction: systemInstruction,
-            input: inputPayload,
-            response_format: responseFormat,
-            generation_config: {
-              thinking_level: 'low',
-              max_output_tokens: 32768,
+        const interaction = await withTimeout(
+          ai.interactions.create(
+            {
+              model: modelName,
+              store: false,
+              system_instruction: systemInstruction,
+              input: inputPayload,
+              response_format: responseFormat,
+              generation_config: {
+                thinking_level: 'low',
+                max_output_tokens: 32768,
+              },
             },
-          },
-          { maxRetries: 0, timeout: 15000 }
+            { maxRetries: 0, timeout: effectiveTimeout }
+          ),
+          effectiveTimeout,
+          `Gemini ${modelName}`
         );
 
         const rawText = interaction.output_text;
@@ -289,6 +320,8 @@ async function runInteractionWithFailover({ modelCandidates, systemInstruction, 
   usageMetrics.failures += 1;
   throw lastError || new Error('Gemini generation failed');
 }
+
+export { runInteractionWithFailover };
 
 export const geminiAdapter = {
   name: 'gemini',

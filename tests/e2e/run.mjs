@@ -20,6 +20,8 @@ const ALL_SPECS = [
   { group: 'api', file: 'tests/e2e/specs/tier3-api-combinations.e2e.mjs' },
   { group: 'ui', file: 'tests/e2e/specs/tier1-2-ui-contracts.e2e.mjs' },
   { group: 'ui', file: 'tests/e2e/specs/tier3-4-ui-journeys.e2e.mjs' },
+  { group: 'ui', file: 'tests/e2e/specs/part1b-universal-frontend.e2e.mjs' },
+  { group: 'ui', file: 'tests/e2e/specs/part2b-admin-knowledge.e2e.mjs' },
 ];
 
 const selected = ALL_SPECS.filter((s) => {
