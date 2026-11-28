@@ -6,6 +6,72 @@
 
 ---
 
+## Haq 2.0 Part 5B Changelog — Citizen Action Centre (Frontend)
+
+1. **My Cases Lifecycle, Actual Progress, Notes & Reminders (`CasesView.tsx`, `casesStore.ts`, `App.tsx`):**
+   - Added actual manual action-progress tracking (`completed · pending` counts strictly from citizen-toggled steps, never auto-completed), confirmed **Close Case** / **Reopen Case** controls, **Your Case Notes**, linked **Related Drafts**, **Relevant Official Sources**, and best-effort `x-citizen-token` mirroring to `/api/v1/action-centre/cases`.
+   - Upgraded **Smart Follow-Up Reminders** with `User-selected` vs `Official deadline` (`verified_official_deadline` requiring `source_id`) badges, reminder editing/updating, and explicit in-app browser-only disclosure.
+2. **Document Centre & Standalone Draft Workspace (`ChecklistView.tsx`, `DraftWorkspace.tsx`, `DraftModal.tsx`):**
+   - Added `Required` (`source_specified`), `Optional` (`commonly_useful`), and `Missing` (`unavailable`) counts and filter controls plus explicit non-upload and non-verification disclosures.
+   - Built **Draft Workspace** (`Documents -> Draft Workspace`) powered by `POST /api/v1/action-centre/drafts/prepare` and browser-local draft persistence (`haq:drafts:v1`), plus **Save to Drafts** in `DraftModal`, always showing the explicit notice: *"This is a draft prepared for your review. It has not been submitted to any government department or authority."*
+3. **Scheme Discovery, Traceable Authorities & Responsive Header (`SchemeDiscoveryView.tsx`, `DirectoryView.tsx`, `AccessibilityBar.tsx`, `NavItem.tsx`):**
+   - Added **Scheme Discovery** (`Services -> Scheme Discovery`) calling `POST /api/v1/action-centre/schemes/assist` with conservative eligibility badges (`Potentially eligible`, `Additional information required`, `Not enough evidence to determine`, `Apparently not eligible`) and zero guaranteed approvals.
+   - Added date-backed verification badges (`Verified: YYYY-MM-DD`) and `/action-centre/authorities` `coverage_note` inside `DirectoryView.tsx`, and fixed intermediate `md` desktop navbar wrapping at `862px`.
+4. **Part 5B Verification & Docs:**
+   - Added [part5b-action-centre.e2e.mjs](../tests/e2e/specs/part5b-action-centre.e2e.mjs) (`10/10` E2E specs passing, `62/62` unit tests passing) and created [HAQ_PART5_FRONTEND_PROJECT_UNDERSTANDING.md](./HAQ_PART5_FRONTEND_PROJECT_UNDERSTANDING.md), [HAQ_PART5_MY_CASES_UX.md](./HAQ_PART5_MY_CASES_UX.md), [HAQ_PART5_ACTION_CENTRE_UX.md](./HAQ_PART5_ACTION_CENTRE_UX.md), [HAQ_PART5_DOCUMENT_CENTRE_UX.md](./HAQ_PART5_DOCUMENT_CENTRE_UX.md), [HAQ_PART5_DRAFT_WORKSPACE_UX.md](./HAQ_PART5_DRAFT_WORKSPACE_UX.md), [HAQ_PART5_SCHEME_DISCOVERY_UX.md](./HAQ_PART5_SCHEME_DISCOVERY_UX.md), and [HAQ_PART5_FRONTEND_TEST_REPORT.md](./HAQ_PART5_FRONTEND_TEST_REPORT.md).
+
+---
+
+## Haq 2.0 Part 5A Changelog — Citizen Action Centre (Backend)
+
+- Added modular Citizen Action Centre under `backend/src/actionCentre/` (`caseManager.js`, `draftEngine.js`, `schemeAssistance.js`, `authorityDiscovery.js`, `reminders.js`) mounted at `/api/v1/action-centre/*` (`backend/src/routes/actionCentre.js` & `api.js`).
+- Added SHA-256 `x-citizen-token` owner isolation (`requireCitizenOwner`), 9-status multi-case & multi-issue tracking (`ephemeral_session_only`), Part 4 guidance -> editable Action Plans, metadata-only Document Checklists (`upload_supported: false`), editable non-submitted Draft Engine wrapper, conservative Government Scheme Eligibility Assistance, verified Central/UP Authority Discovery, and in-app Reminders distinguishing citizen follow-ups from source-verified official deadlines.
+- Appended future-ready `citizen_cases` and `citizen_case_reminders` tables to `legal-knowledge/db/schema.sql`.
+- Added 16-scenario verification suite (`tests/haq-part5a-action-centre.test.js`) and 9 Part 5 engineering docs (`docs/HAQ_PART5_*.md`).
+
+---
+
+## Haq 2.0 Part 4A Changelog — Reliable Answer & Decision Engine (Backend)
+
+- Added modular Part 4A reasoning & decision engine under `backend/src/reasoning/` (`situationAnalysis.js`, `jurisdictionEngine.js`, `evidenceReasoning.js`, `decisionEngine.js`, `clarificationEngine.js`, `reliabilityEngine.js`).
+- Integrated Part 4A into `backend/src/workflows/orchestrator.js`, `backend/src/rag/validator.js`, and `backend/src/routes/api.js` (`POST /api/v1/decision/analyze`), enriching `/guide` and `/decision/analyze` with `situation_analysis`, `jurisdiction_applicability`, `evidence_reasoning`, `decision_plan`, `clarification_plan`, and `reliability_assessment` (zero arbitrary `%` scores).
+- Added post-LLM `enforceSafetyAndRoleGuard()` and `try/catch` resilience around `checkCalibratedSafetyRisk()` and `understandProblem()` so Gemini timeouts/malformed outputs never override deterministic emergency routing or crash analysis.
+- Added 17-scenario verification suite (`tests/haq-part4a-decision-engine.test.js`) and 7 Part 4 engineering docs (`docs/HAQ_PART4_*.md`).
+
+---
+
+## Haq 2.0 Part 3A Changelog — Advanced Retrieval & Research Engine
+
+- Added modular Part 3A retrieval engine under `backend/src/retrieval/` (`contracts.js`, `planner.js`, `hybridSearch.js`, `passageRetriever.js`, `evidenceEngine.js`, `externalResearch.js`, `evaluator.js`) integrated into `backend/src/orchestration/universalOrchestrator.js`.
+- Bridged Part 2A `CollectionStorage` into Part 3A via shared `getDefaultCollectionStorage()` (`backend/src/collection/storage.js`) and `collected_documents_index` provider (`backend/src/knowledge/providers.js`) without auto-verifying collected records.
+- Added hybrid semantic + exact legal-identifier keyword search, metadata filters, configurable reranking with jurisdiction-precedence guard, bounded cache/pagination, legal-structure passage + PDF page extraction, 16-field `StructuredEvidenceSchema`, contradiction/freshness detection, prompt-injection sanitization + `<UNTRUSTED_RETRIEVED_EVIDENCE>` Gemini framing, bounded `ExternalResearchProvider`, and deterministic `RetrievalEvaluator` (`recall@5: 0.9167`, `mrr: 1.0`, `jurisdiction_accuracy: 1.0`).
+- Exposed `/api/v1/retrieval/search`, `/api/v1/retrieval/research`, and `/api/v1/retrieval/evaluate` in `backend/src/routes/api.js`.
+- Added 20-scenario verification suite (`tests/haq-part3a-retrieval-engine.test.js`) and 6 Part 3A docs (`docs/HAQ_PART3_*.md`).
+
+---
+
+## Haq 2.0 Part 3B Changelog — Advanced Research & Evidence Frontend
+
+1. **Structured Evidence & Plain-Language Verification (`SourceEvidenceList.tsx`, `SourceRefTag.tsx`, `GuidanceView.tsx`):**
+   - Renders merged 16-field `StructuredEvidence` citations (`page_number`, `section_or_heading`, `publication_date`, `effective_date`, `YYYY-MM-DD` verified date, numeric `document_version`, excerpt blockquote + expandable surrounding context) while preserving original statutory/portal titles.
+   - Replaces blanket verified badges with honest backend-driven statuses (`Verified`, `Recheck Needed`, `Awaiting review`, `Historical / Superseded Document`, `Sources disagree`).
+   - Fixes `SourceRefTag` wrapping (`break-words` for titles, `break-all` only for URLs) and enforces strict jurisdiction scoping on retrieved passages.
+2. **Honest Research Progress & Expandable Trace (`App.tsx`, `ResearchDetailsPanel.tsx`):**
+   - Uses a truthful single synchronous loading state during `POST /api/v1/guide` (no fake progress step animations) paired with a collapsed-by-default `"How we found this information"` panel showing completed stages, jurisdiction, consulted sources, external search status, and contradiction/freshness notes.
+3. **Multi-Source Linking & Phase 6 Hazard States (`GuidanceView.tsx`, `SourcesView.tsx`):**
+   - Adds multi-source jump pills under `What This May Mean`, page-hinted inline citation tags, and explicit UI disclosures for conflicting sources, outdated/superseded laws, external live research unavailability, and zero-source/insufficient-evidence queries.
+   - Adds an **Inspect Details** modal in `SourcesView.tsx` with indexed passage retrieval via `POST /api/v1/retrieval/search` (`searchRetrievalEvidence` in `client.ts`) while keeping the default `41 curated source(s)` view intact.
+4. **Part 3B Verification & Docs:**
+   - Added [part3b-research-evidence.e2e.mjs](../tests/e2e/specs/part3b-research-evidence.e2e.mjs) and created [HAQ_PART3_FRONTEND_PROJECT_UNDERSTANDING.md](./HAQ_PART3_FRONTEND_PROJECT_UNDERSTANDING.md), [HAQ_PART3_RESEARCH_UX.md](./HAQ_PART3_RESEARCH_UX.md), [HAQ_PART3_SOURCE_PRESENTATION.md](./HAQ_PART3_SOURCE_PRESENTATION.md), [HAQ_PART3_FRONTEND_IMPLEMENTATION.md](./HAQ_PART3_FRONTEND_IMPLEMENTATION.md), and [HAQ_PART3_FRONTEND_TEST_REPORT.md](./HAQ_PART3_FRONTEND_TEST_REPORT.md).
+
+---
+
+## Haq 2.0 Part 3A Changelog — Advanced Hybrid Retrieval & Research Engine Backend
+
+- Added hybrid search, multi-query `RetrievalPlanner`, 16-field `StructuredEvidenceSchema`, `EvidenceValidator` (dedup + fabricated-citation stripping), 7-rule contradiction/freshness detection, SSRF/robots-guarded `ExternalResearchProvider`, prompt-injection sanitization, and `/api/v1/retrieval/{search,research,evaluate}` endpoints (`backend/src/retrieval/*`, `tests/haq-part3a-retrieval-engine.test.js`).
+
+---
+
 ## Haq 2.0 Part 2B Changelog — Knowledge Management Admin Frontend
 
 1. **Isolated Internal Admin Console (`/admin`, `frontend/src/admin/*`, `frontend/src/main.tsx`):**
@@ -111,8 +177,8 @@ Building on Prompt 1 (core UP/Central RAG + safety foundation) and Prompt 2 (Dom
 
 ---
 
-## Current Verification Snapshot (Part 2A + Part 2B)
-- **Automated Unit & Integration Tests (`npm test`):** **54/54** passing across 10 suites (`tests/api.test.js`, `tests/privacy.test.js`, `tests/rag-validator.test.js`, `tests/safety.test.js`, `tests/workflows.test.js`, `tests/universal-platform.test.js`, `tests/prompt3-fixes-and-features.test.js`, `tests/universal-knowledge-engine.test.js`, `tests/haq-part1a-universal-backend.test.js`, `tests/haq-part2a-knowledge-collection.test.js`).
-- **Real-Browser CDP & API E2E Suite (`node tests/e2e/run.mjs`):** **7/7** specs passing across API tiers 1–3, UI contracts (`13/13`), UI journeys (`11/11` across `360–1440px` EN & HI with `0` overflow/contrast warnings), Part 1B Universal Frontend (`9/9`), and Part 2B Admin Knowledge Frontend (`8/8`).
-- **Frontend Production Build (`npm run build:frontend`):** TypeScript check (`tsc -b`) + Vite PWA bundle (`vite build`) exited `0` with code-split lazy `/admin` bundle (`dist/assets/AdminApp-*.js`).
-- **Remaining Operational Limits:** Live external `.gov.in` crawling depends on outbound network/DNS availability and portal `robots.txt`; `DATABASE_URL` falls back cleanly to local JSON when unset; admin authentication uses single-token `HAQ_ADMIN_TOKEN`.
+## Current Verification Snapshot (Part 5B)
+- **Automated Unit & Integration Tests (`npm test`):** **62/62** passing across 13 suites (`tests/api.test.js`, `tests/privacy.test.js`, `tests/rag-validator.test.js`, `tests/safety.test.js`, `tests/workflows.test.js`, `tests/universal-platform.test.js`, `tests/prompt3-fixes-and-features.test.js`, `tests/universal-knowledge-engine.test.js`, `tests/haq-part1a-universal-backend.test.js`, `tests/haq-part2a-knowledge-collection.test.js`, `tests/haq-part3a-retrieval-engine.test.js`, `tests/haq-part4a-decision-engine.test.js`, `tests/haq-part5a-action-centre.test.js`).
+- **Real-Browser CDP & API E2E Suite (`node tests/e2e/run.mjs`):** **10/10** specs passing across API tiers 1–3, UI contracts (`13/13`), UI journeys (`11/11` across `360–1440px` EN & HI with `0` overflow/contrast warnings), Part 1B Universal Frontend (`9/9`), Part 2B Admin Knowledge Frontend (`8/8`), Part 3B Research & Evidence Frontend (`7/7`), Part 4B Decision Experience Frontend (`7/7`), and Part 5B Action Centre Frontend (`6/6`).
+- **Frontend Production Build (`npm run build:frontend`):** TypeScript check (`tsc -b`) + Vite PWA bundle (`vite build`) exited `0` (`dist/assets/index-McXrIK_J.js` and code-split lazy `dist/assets/AdminApp-Biyjhk50.js`).
+- **Remaining Operational Limits:** Server-side Action Centre case storage is ephemeral in-memory (`retention_policy: 'ephemeral_session_only'`) while durable citizen cases, saved drafts, and reminders reside locally in the browser (`localStorage` with in-memory fallback); file binary uploads (`upload_supported: false`) and external SMS/email push notifications remain intentionally disabled; live Gemini external search requires `GEMINI_API_KEY`.

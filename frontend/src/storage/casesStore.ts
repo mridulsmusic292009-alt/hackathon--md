@@ -6,6 +6,7 @@ import type {
   CitizenCase,
   GuidanceResponse,
   GuidedIntakeContext,
+  SavedCitizenDraft,
   TimelineEntry,
   UILanguage,
 } from '../types';
@@ -14,6 +15,8 @@ import { readLocalJson, writeLocalJson } from './localStore';
 const CASES_KEY = 'cases:v1';
 const STANDALONE_CHECKLIST_KEY = 'checklist:standalone:v1';
 const RECENT_DIR_KEY = 'directory:recent:v1';
+const DRAFTS_KEY = 'drafts:v1';
+const CITIZEN_TOKEN_KEY = 'citizen_token:v1';
 
 function makeId(prefix: string): string {
   return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
@@ -52,10 +55,12 @@ export function createCaseFromGuidance(
     title?: string;
     intake_context?: GuidedIntakeContext;
     language?: UILanguage;
+    completed_steps?: number[];
   }
 ): CitizenCase {
   const now = new Date().toISOString();
   const today = todayIsoDate();
+  const completedSet = new Set(opts?.completed_steps ?? []);
   const domains = Array.from(
     new Set([
       ...(guidance.detected_issues || []).map((i) => i.domain).filter(Boolean),
@@ -79,7 +84,7 @@ export function createCaseFromGuidance(
     date: today,
     department: step.where,
     notes: step.action,
-    completed: false,
+    completed: completedSet.has(step.step),
     provenance: guidance.sources && guidance.sources.length > 0 ? 'official_source_verified' : 'haq_guidance',
     source_ids: step.source_ids || [],
   }));
@@ -300,5 +305,60 @@ export function recordRecentDirectoryId(id: string): string[] {
   const existing = getRecentDirectoryIds().filter((x) => x !== id);
   const next = [id, ...existing].slice(0, 6);
   writeLocalJson(RECENT_DIR_KEY, next);
+  return next;
+}
+
+export function updateCaseNotes(caseId: string, notes: string[]): CitizenCase[] {
+  return mapCase(caseId, (c) => ({
+    ...c,
+    user_notes: notes.map((n) => n.trim()).filter(Boolean).slice(0, 30),
+  }));
+}
+
+export function attachServerCaseId(caseId: string, serverCaseId: string): CitizenCase[] {
+  return mapCase(caseId, (c) => ({ ...c, server_case_id: serverCaseId }));
+}
+
+export function getOrCreateCitizenToken(): string {
+  const existing = readLocalJson<string>(CITIZEN_TOKEN_KEY, '');
+  if (typeof existing === 'string' && existing.length >= 16) {
+    return existing;
+  }
+  const bytes = new Uint8Array(16);
+  if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
+    crypto.getRandomValues(bytes);
+  } else {
+    for (let i = 0; i < bytes.length; i += 1) {
+      bytes[i] = Math.floor(Math.random() * 256);
+    }
+  }
+  const token = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+  writeLocalJson(CITIZEN_TOKEN_KEY, token);
+  return token;
+}
+
+export function listSavedDrafts(): SavedCitizenDraft[] {
+  const items = readLocalJson<SavedCitizenDraft[]>(DRAFTS_KEY, []);
+  return Array.isArray(items) ? items : [];
+}
+
+export function saveDraftLocally(
+  draft: Omit<SavedCitizenDraft, 'id' | 'updated_at'> & { id?: string }
+): { drafts: SavedCitizenDraft[]; saved: SavedCitizenDraft } {
+  const existing = listSavedDrafts();
+  const id = draft.id || makeId('draft');
+  const saved: SavedCitizenDraft = {
+    ...draft,
+    id,
+    updated_at: new Date().toISOString(),
+  };
+  const next = [saved, ...existing.filter((d) => d.id !== id)].slice(0, 25);
+  writeLocalJson(DRAFTS_KEY, next);
+  return { drafts: next, saved };
+}
+
+export function deleteSavedDraft(draftId: string): SavedCitizenDraft[] {
+  const next = listSavedDrafts().filter((d) => d.id !== draftId);
+  writeLocalJson(DRAFTS_KEY, next);
   return next;
 }

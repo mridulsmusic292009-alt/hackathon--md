@@ -272,3 +272,33 @@ CREATE TABLE IF NOT EXISTS collection_ingestion_jobs (
     error_info TEXT,
     status TEXT NOT NULL
 );
+
+-- Haq 2.0 Part 5A: Owner-Isolated Citizen Action Centre (metadata-only, no binary uploads)
+CREATE TABLE IF NOT EXISTS citizen_cases (
+    case_id TEXT PRIMARY KEY,
+    owner_key TEXT NOT NULL,
+    title TEXT NOT NULL,
+    problem_summary TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'not_started',
+    jurisdiction_json JSONB NOT NULL DEFAULT '{}'::jsonb,
+    action_plan_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+    document_checklist_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+    draft_references_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+    retention_policy TEXT NOT NULL DEFAULT 'ephemeral_session_only',
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_citizen_cases_owner ON citizen_cases(owner_key);
+
+CREATE TABLE IF NOT EXISTS citizen_case_reminders (
+    reminder_id TEXT PRIMARY KEY,
+    case_id TEXT NOT NULL REFERENCES citizen_cases(case_id) ON DELETE CASCADE,
+    reminder_type TEXT NOT NULL,
+    title TEXT NOT NULL,
+    due_date DATE NOT NULL,
+    is_official_deadline BOOLEAN NOT NULL DEFAULT FALSE,
+    source_id TEXT,
+    delivery_channel TEXT NOT NULL DEFAULT 'in_app',
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);

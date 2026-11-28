@@ -2,7 +2,6 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   AlertTriangle,
-  BookOpen,
   BookmarkPlus,
   Check,
   CheckCircle2,
@@ -18,6 +17,8 @@ import {
   ListChecks,
   MessageCircle,
   MessageSquareQuote,
+  Mic,
+  MicOff,
   Pause,
   PhoneCall,
   Play,
@@ -31,7 +32,14 @@ import {
   VolumeX,
 } from 'lucide-react';
 import { webSpeechAdapter } from '../speech/adapter';
-import type { ActionIntent, GuidanceResponse, ResponseMode, UILanguage } from '../types';
+import type { ActionIntent, GuidanceResponse, ReliabilityOutcome, ResponseMode, UILanguage } from '../types';
+import { ResearchDetailsPanel } from './ResearchDetailsPanel';
+import {
+  SourceEvidenceList,
+  evaluateSourceGroundStatus,
+  getBindingTierLabel,
+  safeHttpUrl,
+} from './SourceEvidenceList';
 import {
   AlertBanner,
   Button,
@@ -59,7 +67,50 @@ interface Props {
   onSaveToCases?: () => void;
   savedCaseId?: string | null;
   onOpenChecklist?: () => void;
+  completedSteps?: number[];
+  onToggleStepComplete?: (stepNumber: number) => void;
 }
+
+const RELIABILITY_UI_LABELS: Record<
+  ReliabilityOutcome,
+  { hi: string; en: string; descHi: string; descEn: string; tone: 'safe' | 'warn' | 'info' }
+> = {
+  supported_by_official_information: {
+    hi: 'आधिकारिक जानकारी द्वारा समर्थित',
+    en: 'Supported by official information',
+    descHi: 'मुख्य मार्गदर्शन लागू क्षेत्र के वर्तमान और सत्यापित आधिकारिक स्रोतों पर आधारित है।',
+    descEn: 'Key points match current verified official sources for the applicable jurisdiction.',
+    tone: 'safe',
+  },
+  partially_verified: {
+    hi: 'आंशिक रूप से सत्यापित',
+    en: 'Partially verified',
+    descHi: 'सामान्य नियम सत्यापित हैं; राज्य या स्थानीय पोर्टल विवरण की पुष्टि आधिकारिक साइट पर करें।',
+    descEn: 'Core rules are verified; confirm state or local office details on official portals.',
+    tone: 'info',
+  },
+  more_information_required: {
+    hi: 'अतिरिक्त जानकारी आवश्यक',
+    en: 'More information required',
+    descHi: 'सही पोर्टल और नियम तय करने के लिए राज्य या विभाग की जानकारी मददगार होगी।',
+    descEn: 'Clarifying your state or authority type will pinpoint the exact office and rules.',
+    tone: 'warn',
+  },
+  conflicting_information_found: {
+    hi: 'स्रोतों में भिन्नता मिली',
+    en: 'Conflicting information found',
+    descHi: 'उपलब्ध दस्तावेज़ों में अंतर या पुराने संस्करण दिखे हैं; अंतिम पुष्टि आधिकारिक पोर्टल पर करें।',
+    descEn: 'Official records differ across versions or dates; confirm directly on the official portal.',
+    tone: 'warn',
+  },
+  no_sufficiently_reliable_source_found: {
+    hi: 'पर्याप्त विश्वसनीय स्रोत नहीं मिला',
+    en: 'No sufficiently reliable source found',
+    descHi: 'सीधा सत्यापित दस्तावेज़ नहीं मिला; हक़ अनुमानित नियम नहीं बनाता।',
+    descEn: 'No direct verified source matched; Haq avoids guessing or inventing citations.',
+    tone: 'warn',
+  },
+};
 
 const DRAFT_LABELS: Record<string, { hi: string; en: string }> = {
   up_pension_grievance: { hi: 'यूपी पेंशन शिकायत ड्राफ्ट', en: 'Draft UP Pension Grievance' },
@@ -98,12 +149,6 @@ const FOLLOW_UP_MODE_LABELS: Record<string, { hi: string; en: string }> = {
   add_detail: { hi: 'जोड़ा गया विवरण', en: 'Detail added' },
 };
 
-function safeHttpUrl(url?: string | null): string | undefined {
-  if (!url) return undefined;
-  const trimmed = url.trim();
-  return /^(https?:)\/\//i.test(trimmed) ? trimmed : undefined;
-}
-
 function formatDynamicLabel(raw: string): string {
   return raw
     .replace(/[_-]+/g, ' ')
@@ -128,29 +173,6 @@ function inferFollowUpIntent(text: string): ActionIntent {
   return 'add_detail';
 }
 
-function evaluateSourceGroundStatus(src: {
-  issuing_authority?: string;
-  official_url?: string;
-  last_verified_at?: string;
-  amendment_status?: string;
-}) {
-  const hasUrl = Boolean(safeHttpUrl(src.official_url));
-  const hasAuthority = Boolean(src.issuing_authority && src.issuing_authority.trim().length > 0);
-  const parsedMs = src.last_verified_at ? Date.parse(src.last_verified_at) : Number.NaN;
-  const daysSince = Number.isFinite(parsedMs)
-    ? Math.floor((Date.now() - parsedMs) / (1000 * 60 * 60 * 24))
-    : null;
-  const isStale = daysSince === null || daysSince > 180;
-  const isActive = src.amendment_status !== 'repealed' && src.amendment_status !== 'superseded';
-  const isGrounded = hasUrl && hasAuthority && isActive;
-  return {
-    isGrounded,
-    isStale,
-    isVerified: isGrounded && !isStale,
-    daysSince,
-  };
-}
-
 const LOCAL_TIER_LABELS: Record<string, { hi: string; en: string }> = {
   panchayat: { hi: 'ग्राम पंचायत / ब्लॉक स्तर', en: 'Gram Panchayat / Block Tier' },
   municipal: { hi: 'नगर निगम / स्थानीय निकाय', en: 'Municipal / Urban Local Body' },
@@ -171,12 +193,19 @@ export function GuidanceView({
   onSaveToCases,
   savedCaseId,
   onOpenChecklist,
+  completedSteps = [],
+  onToggleStepComplete,
 }: Props) {
   const isHi = lang === 'hi';
   const [speaking, setSpeaking] = useState(false);
   const [paused, setPaused] = useState(false);
   const [followUpText, setFollowUpText] = useState('');
   const [followUpError, setFollowUpError] = useState<string | null>(null);
+  const [clarifyAnswerText, setClarifyAnswerText] = useState('');
+  const [clarifySkipped, setClarifySkipped] = useState(false);
+  const [clarifyListening, setClarifyListening] = useState(false);
+  const [clarifySpeechError, setClarifySpeechError] = useState<string | null>(null);
+  const clarifyStopSpeechRef = useRef<(() => void) | null>(null);
   const [showSaveSuccess, setShowSaveSuccess] = useState(false);
   const [copyFeedback, setCopyFeedback] = useState<{
     step: number;
@@ -198,19 +227,51 @@ export function GuidanceView({
     [data.sources]
   );
 
-  const passagesBySourceId = useMemo(() => {
-    const map = new Map<string, NonNullable<GuidanceResponse['retrieved_passages']>[number]>();
-    for (const p of data.retrieved_passages ?? []) {
-      if (p.source_id && !map.has(p.source_id)) {
-        map.set(p.source_id, p);
+  const scopedStructuredEvidence = useMemo(() => {
+    const sourceIdSet = new Set(data.sources.map((s) => s.id));
+    const expectedStateCode = (data.jurisdiction.state_code || '').toUpperCase();
+    const isUP =
+      data.jurisdiction.state === 'uttar_pradesh' || expectedStateCode.startsWith('IN-UP');
+    return (data.structured_evidence ?? []).filter((ev) => {
+      if (sourceIdSet.has(ev.source_id)) return true;
+      const evJur = (ev.jurisdiction || '').toUpperCase();
+      if (evJur === 'IN-CENTRAL') return true;
+      if (expectedStateCode && evJur.startsWith(expectedStateCode)) return true;
+      if (isUP && evJur.startsWith('IN-UP')) return true;
+      return false;
+    });
+  }, [data.structured_evidence, data.sources, data.jurisdiction.state, data.jurisdiction.state_code]);
+
+  const evidenceBySourceId = useMemo(() => {
+    const map = new Map<string, NonNullable<GuidanceResponse['structured_evidence']>[number]>();
+    for (const ev of scopedStructuredEvidence) {
+      if (ev.source_id && !map.has(ev.source_id)) {
+        map.set(ev.source_id, ev);
       }
     }
     return map;
-  }, [data.retrieved_passages]);
+  }, [scopedStructuredEvidence]);
+
+  const isUnverifiedOtherState =
+    !data.jurisdiction.verified && data.jurisdiction.state !== 'uttar_pradesh';
+
+  const sanitizedRightsAndOptions = useMemo(() => {
+    if (!isUnverifiedOtherState) return data.rights_and_options;
+    const cleanText = (txt: string) =>
+      txt
+        .replace(/\s*(?:or|या)\s*UP Jan Sunwai\s*\(1076\)\s*/gi, ' ')
+        .replace(/\bUP Jan Sunwai\s*\(1076\)/gi, isHi ? 'राज्य जन-शिकायत पोर्टल' : 'State Grievance Portal')
+        .replace(/\bfcs\.up\.gov\.in\b/gi, isHi ? 'राज्य खाद्य पोर्टल' : 'State PDS Portal')
+        .replace(/\s{2,}/g, ' ')
+        .trim();
+    return data.rights_and_options.map((opt) => ({
+      ...opt,
+      title: cleanText(opt.title),
+      plain_explanation: cleanText(opt.plain_explanation),
+    }));
+  }, [data.rights_and_options, isUnverifiedOtherState, isHi]);
 
   const combinedIssues = useMemo(() => {
-    const isUnverifiedOtherState =
-      !data.jurisdiction.verified && data.jurisdiction.state !== 'uttar_pradesh';
     const sanitizeTitle = (title: string) =>
       isUnverifiedOtherState ? title.replace(/\s*\(UP[^)]*\)/gi, '').trim() : title;
     const sanitizeSummary = (summary: string) =>
@@ -264,14 +325,20 @@ export function GuidanceView({
     return notes;
   }, [data.uncertainty_notes, data.jurisdiction.note]);
 
-  // Reset voice synthesis on data change / unmount, and clear follow-up only after successful update
+  // Reset voice synthesis & clarification state on data change / unmount
   useEffect(() => {
     webSpeechAdapter.stopSpeaking();
+    clarifyStopSpeechRef.current?.();
+    clarifyStopSpeechRef.current = null;
+    setClarifyListening(false);
+    setClarifySpeechError(null);
     setSpeaking(false);
     setPaused(false);
     setCopyFeedback(null);
 
     if (prevDataRef.current !== data) {
+      setClarifySkipped(false);
+      setClarifyAnswerText('');
       if (pendingFollowUpClearRef.current) {
         pendingFollowUpClearRef.current = false;
         setFollowUpText('');
@@ -281,6 +348,7 @@ export function GuidanceView({
     }
 
     return () => {
+      clarifyStopSpeechRef.current?.();
       webSpeechAdapter.stopSpeaking();
     };
   }, [data]);
@@ -335,6 +403,13 @@ export function GuidanceView({
     }
     if (data.safety_alert?.message) {
       speechParts.push(data.safety_alert.message);
+    }
+    if (data.contradiction_report?.has_contradictions) {
+      speechParts.push(
+        isHi
+          ? 'ध्यान दें: उपलब्ध स्रोतों में कुछ असंगति पाई गई है, कृपया आधिकारिक पोर्टल पर पुष्टि करें।'
+          : 'Note: Available sources show some inconsistencies; please confirm on the official portal.'
+      );
     }
     speechParts.push(
       data.problem_summary,
@@ -454,23 +529,147 @@ export function GuidanceView({
     }
     return ids.map((id) => {
       const src = sourceMap.get(id);
+      const ev = evidenceBySourceId.get(id);
       const groundStatus = src ? evaluateSourceGroundStatus(src) : null;
+      const baseTitle = src ? src.title : ev?.document_title || id;
+      const citationTitle = ev?.page_number
+        ? `${baseTitle} (${isHi ? 'पृष्ठ' : 'p.'} ${ev.page_number})`
+        : baseTitle;
       return (
         <SourceRefTag
           key={id}
           sourceId={id}
-          label={src ? src.title : id}
-          href={safeHttpUrl(src?.official_url)}
+          label={citationTitle}
+          href={safeHttpUrl(src?.official_url || ev?.original_url)}
           verified={Boolean(groundStatus?.isVerified)}
         />
       );
     });
   }
 
+  function handleToggleClarifySpeech() {
+    if (clarifyListening) {
+      clarifyStopSpeechRef.current?.();
+      clarifyStopSpeechRef.current = null;
+      setClarifyListening(false);
+      return;
+    }
+    setClarifySpeechError(null);
+    setClarifyListening(true);
+    clarifyStopSpeechRef.current = webSpeechAdapter.startListening({
+      lang: isHi ? 'hi-IN' : 'en-IN',
+      onResult: (transcript) => {
+        if (transcript) setClarifyAnswerText(transcript);
+      },
+      onError: () => {
+        setClarifySpeechError(
+          isHi
+            ? 'आवाज़ स्पष्ट नहीं सुनी गई — कृपया नीचे लिखें।'
+            : 'Could not hear clearly — please type your answer.'
+        );
+        setClarifyListening(false);
+      },
+      onEnd: () => {
+        clarifyStopSpeechRef.current = null;
+        setClarifyListening(false);
+      },
+    });
+  }
+
+  function handleQuickClarifyOption(opt: string) {
+    if (!onClarifyJurisdiction) {
+      onFollowUp(opt, 'add_detail');
+      return;
+    }
+    if (/uttar pradesh|lucknow|उत्तर प्रदेश|लखनऊ/i.test(opt)) {
+      onClarifyJurisdiction('uttar_pradesh', opt);
+    } else if (/central|epfo|केंद्र/i.test(opt)) {
+      onClarifyJurisdiction('central', opt);
+    } else if (/other|another state|अन्य राज्य/i.test(opt)) {
+      onClarifyJurisdiction('other_state', opt);
+    } else {
+      onFollowUp(opt, 'add_detail');
+    }
+  }
+
   const docCount = data.document_checklist?.length ?? 0;
   const synthesisSupported = webSpeechAdapter.isSynthesisSupported();
+  const speechRecognitionSupported = webSpeechAdapter.isRecognitionSupported();
   const hasLangMismatch =
     (isHi && data.language === 'en') || (!isHi && data.language !== 'en');
+
+  const completedStepSet = useMemo(() => new Set(completedSteps), [completedSteps]);
+
+  const reliabilityUiMeta = data.reliability_assessment
+    ? RELIABILITY_UI_LABELS[data.reliability_assessment.outcome]
+    : null;
+
+  const safeClarificationQuestions = useMemo(
+    () =>
+      (data.clarification_plan?.questions ?? [])
+        .filter((q) => !q.requests_sensitive_credentials)
+        .slice(0, 2),
+    [data.clarification_plan]
+  );
+
+  const showTargetedClarification =
+    Boolean(data.clarification_plan?.needs_clarification) &&
+    safeClarificationQuestions.length > 0 &&
+    !clarifySkipped;
+
+  const situationRelationMap = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const ci of data.situation_analysis?.connected_issues ?? []) {
+      if (ci.subject && ci.relationship_note) {
+        map.set(ci.subject.toLowerCase(), ci.relationship_note);
+      }
+      if (ci.title && ci.relationship_note) {
+        map.set(ci.title.toLowerCase(), ci.relationship_note);
+      }
+    }
+    return map;
+  }, [data.situation_analysis]);
+
+  const rightsClaimTierMap = useMemo(() => {
+    const map = new Map<number, string>();
+    for (const c of data.evidence_reasoning?.claim_evidence_map ?? []) {
+      const m = c.claim_location.match(/^rights_and_options\[(\d+)\]$/);
+      if (m) {
+        const tierLabel = getBindingTierLabel(c.binding_tier, isHi);
+        if (tierLabel) map.set(Number(m[1]), tierLabel);
+      }
+    }
+    return map;
+  }, [data.evidence_reasoning, isHi]);
+
+  const requiredDocsSummary = useMemo(() => {
+    if (data.document_checklist && data.document_checklist.length > 0) {
+      return data.document_checklist.slice(0, 6).map((item) => ({
+        label: item.label,
+        requirement_level: item.requirement_level,
+        where_to_get: item.where_to_get,
+      }));
+    }
+    return (data.decision_plan?.required_documents_and_info ?? []).slice(0, 6);
+  }, [data.document_checklist, data.decision_plan]);
+
+  const combinedLimitations = useMemo(() => {
+    const seen = new Set<string>();
+    const out: string[] = [];
+    for (const item of [
+      ...data.limitations,
+      ...(data.decision_plan?.remaining_uncertainties ?? []),
+    ]) {
+      const cleaned = item.trim();
+      if (!cleaned) continue;
+      const key = cleaned.toLowerCase();
+      if (!seen.has(key)) {
+        seen.add(key);
+        out.push(cleaned);
+      }
+    }
+    return out;
+  }, [data.limitations, data.decision_plan]);
 
   const isUnknownJurisdiction = data.jurisdiction.level === 'unknown';
   const jurisdictionBadgeTone: 'safe' | 'warn' | 'info' = !data.jurisdiction.verified || isUnknownJurisdiction
@@ -711,6 +910,22 @@ export function GuidanceView({
                 label={followUpBadgeLabel}
               />
             )}
+            {reliabilityUiMeta && (
+              <StatusBadge
+                size="sm"
+                tone={reliabilityUiMeta.tone}
+                icon={
+                  reliabilityUiMeta.tone === 'safe' ? (
+                    <ShieldCheck className="h-4 w-4" strokeWidth={1.85} />
+                  ) : reliabilityUiMeta.tone === 'info' ? (
+                    <Info className="h-4 w-4" strokeWidth={1.85} />
+                  ) : (
+                    <AlertTriangle className="h-4 w-4" strokeWidth={1.85} />
+                  )
+                }
+                label={isHi ? reliabilityUiMeta.hi : reliabilityUiMeta.en}
+              />
+            )}
           </div>
 
           {/* Voice Playback Controls */}
@@ -887,8 +1102,137 @@ export function GuidanceView({
             )}
         </div>
 
-        {/* Missing Information & Jurisdiction Clarification Panel */}
-        {(missingInfoList.length > 0 || isUnknownJurisdiction) && (
+        {/* Targeted Clarification Panel (Part 4B — optional, voice + typed + skip) */}
+        {showTargetedClarification && (
+          <InfoPanel
+            tone="info"
+            headingLevel="h3"
+            icon={<Info className="h-5 w-5 text-[var(--haq-info)]" strokeWidth={1.85} />}
+            title={
+              missingInfoList.length > 0 || isUnknownJurisdiction
+                ? isHi
+                  ? 'कौन सी जानकारी अभी अधूरी है (जोड़ने पर सटीकता बढ़ेगी)'
+                  : 'What Information Is Missing (Optional Details to Sharpen Guidance)'
+                : isHi
+                  ? 'अधिक सटीक जानकारी के लिए स्पष्ट करें (वैकल्पिक)'
+                  : 'Quick Clarification to Sharpen Guidance (Optional)'
+            }
+          >
+            <div className="space-y-4">
+              {safeClarificationQuestions.map((q) => (
+                <div key={q.id} className="space-y-2 rounded-[var(--haq-radius-md)] border border-[var(--haq-border)] bg-[var(--haq-surface)] p-3">
+                  <p className="text-sm font-bold leading-snug text-[var(--haq-ink)]">
+                    {q.question}
+                  </p>
+                  {q.why_needed && (
+                    <p className="text-xs leading-relaxed text-[var(--haq-ink-muted)]">
+                      <strong className="text-[var(--haq-ink)]">
+                        {isHi ? 'यह क्यों मददगार है: ' : 'Why this matters: '}
+                      </strong>
+                      {q.why_needed}
+                    </p>
+                  )}
+                  {q.quick_options.length > 0 && (
+                    <div className="flex flex-wrap gap-2 pt-0.5">
+                      {q.quick_options.map((opt) => (
+                        <Button
+                          key={opt}
+                          variant="secondary"
+                          size="sm"
+                          disabled={loading}
+                          onClick={() => handleQuickClarifyOption(opt)}
+                          className="min-h-[44px]"
+                        >
+                          {opt}
+                        </Button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              ))}
+
+              <div className="no-print flex flex-col gap-2 sm:flex-row sm:items-end">
+                <div className="min-w-0 flex-1">
+                  <FormField
+                    id="haq-plan-clarify-input"
+                    label={isHi ? 'अपने शब्दों में उत्तर लिखें या बोलें' : 'Or share your detail in words'}
+                  >
+                    {(a11yProps) => (
+                      <Input
+                        {...a11yProps}
+                        type="text"
+                        maxLength={500}
+                        value={clarifyAnswerText}
+                        onChange={(e) => setClarifyAnswerText(e.target.value)}
+                        placeholder={
+                          isHi
+                            ? 'जैसे: मेरा राज्य बिहार है और यह राज्य योजना है'
+                            : 'e.g., My state is Maharashtra and it is a central scheme'
+                        }
+                      />
+                    )}
+                  </FormField>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  {speechRecognitionSupported && (
+                    <Button
+                      type="button"
+                      variant={clarifyListening ? 'danger' : 'secondary'}
+                      size="md"
+                      aria-pressed={clarifyListening}
+                      onClick={handleToggleClarifySpeech}
+                      leftIcon={
+                        clarifyListening ? (
+                          <MicOff className="h-4 w-4" strokeWidth={1.85} />
+                        ) : (
+                          <Mic className="h-4 w-4" strokeWidth={1.85} />
+                        )
+                      }
+                      className="min-h-[44px]"
+                    >
+                      {clarifyListening
+                        ? isHi
+                          ? 'रोकें'
+                          : 'Stop'
+                        : isHi
+                          ? 'बोलें'
+                          : 'Speak'}
+                    </Button>
+                  )}
+                  <Button
+                    type="button"
+                    variant="primary"
+                    size="md"
+                    disabled={loading || clarifyAnswerText.trim().length < 2}
+                    onClick={() => onFollowUp(clarifyAnswerText.trim(), 'add_detail')}
+                    className="min-h-[44px]"
+                  >
+                    {isHi ? 'विवरण भेजें' : 'Apply Detail'}
+                  </Button>
+                  {data.clarification_plan?.can_proceed_with_partial_info !== false && (
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      size="md"
+                      onClick={() => setClarifySkipped(true)}
+                      className="min-h-[44px]"
+                    >
+                      {isHi ? 'अभी छोड़ें' : 'Skip for now'}
+                    </Button>
+                  )}
+                </div>
+              </div>
+              {clarifySpeechError && (
+                <p role="status" className="text-xs font-medium text-[var(--haq-warn)]">
+                  {clarifySpeechError}
+                </p>
+              )}
+            </div>
+          </InfoPanel>
+        )}
+
+        {/* Missing Information & Jurisdiction Clarification Panel (when targeted clarification_plan is absent or skipped) */}
+        {!showTargetedClarification && (missingInfoList.length > 0 || isUnknownJurisdiction) && (
           <InfoPanel
             tone="warn"
             headingLevel="h3"
@@ -1013,8 +1357,36 @@ export function GuidanceView({
           </AlertBanner>
         )}
 
-        {/* Superseded Laws & Conflict Warnings */}
-        {supersededNotices.length > 0 && (
+        {/* External Research Unavailable Disclosure */}
+        {data.external_research_report &&
+          (data.external_research_report.provider_status === 'provider_error' ||
+            ((needsCurrentInfo || data.retrieval_plan?.requires_external_research) &&
+              (data.external_research_report.provider_status === 'live_search_disabled' ||
+                data.external_research_report.provider_status === 'provider_unavailable'))) && (
+            <AlertBanner
+              tone="info"
+              urgent={false}
+              title={
+                isHi
+                  ? 'बाहरी लाइव वेब खोज उपलब्ध नहीं — केवल सत्यापित स्रोत दिखाए गए'
+                  : 'External Live Research Unavailable — Using Verified Indexed Sources Only'
+              }
+            >
+              <p>
+                {isHi
+                  ? 'ताज़ा बाहरी सरकारी जानकारी इस समय प्राप्त नहीं हो सकी। हक़ ने कोई नकली परिणाम या अनपुष्ट लिंक नहीं जोड़ा है।'
+                  : 'Current external information could not be retrieved right now. Haq has not fabricated external results; only verified indexed sources are shown.'}
+              </p>
+            </AlertBanner>
+          )}
+
+        {/* Superseded / Outdated / Transition Notices */}
+        {(supersededNotices.length > 0 ||
+          (data.evidence_reasoning?.superseded_or_outdated_warnings?.length ?? 0) > 0 ||
+          data.contradiction_report?.has_outdated_documents ||
+          (data.contradiction_report?.freshness_warnings ?? []).some((fw) =>
+            data.sources.some((s) => s.id === fw.document_id)
+          )) && (
           <AlertBanner
             tone="warn"
             urgent={false}
@@ -1030,19 +1402,79 @@ export function GuidanceView({
                   {isHi ? notice.explanation_hi : notice.explanation_en}
                 </li>
               ))}
+              {(data.contradiction_report?.freshness_warnings ?? [])
+                .filter((fw) => data.sources.some((s) => s.id === fw.document_id))
+                .map((fw, idx) => (
+                  <li key={`${fw.document_id}-${idx}`}>
+                    {fw.message}
+                    {(fw.publication_date || fw.effective_date || fw.last_checked_at) ? (
+                      <span className="ml-1 text-xs font-semibold">
+                        ({[
+                          fw.publication_date ? `${isHi ? 'प्रकाशन' : 'Published'}: ${fw.publication_date}` : null,
+                          fw.effective_date ? `${isHi ? 'प्रभावी' : 'Effective'}: ${fw.effective_date}` : null,
+                          fw.last_checked_at ? `${isHi ? 'जांच' : 'Checked'}: ${fw.last_checked_at}` : null,
+                        ]
+                          .filter(Boolean)
+                          .join(' · ')})
+                      </span>
+                    ) : null}
+                  </li>
+                ))}
+              {(data.evidence_reasoning?.superseded_or_outdated_warnings ?? [])
+                .filter(
+                  (ew) =>
+                    !(data.contradiction_report?.freshness_warnings ?? []).some(
+                      (fw) => fw.message === ew.description
+                    )
+                )
+                .map((ew, idx) => (
+                  <li key={`ev-sup-${idx}`}>{ew.description}</li>
+                ))}
             </ul>
           </AlertBanner>
         )}
 
-        {conflictWarnings.length > 0 && (
+        {/* Conflicting Sources (Never Arbitrarily Choose One as Certain) */}
+        {(conflictWarnings.length > 0 ||
+          (data.evidence_reasoning?.conflicting_sources?.length ?? 0) > 0 ||
+          data.reliability_assessment?.outcome === 'conflicting_information_found' ||
+          data.contradiction_report?.has_contradictions ||
+          (data.contradiction_report?.contradictions ?? []).some(
+            (ci) =>
+              ci.type === 'conflicting_documents' ||
+              ci.severity === 'high' ||
+              ci.requires_human_review === true
+          )) && (
           <AlertBanner
             tone="warn"
             urgent={false}
-            title={isHi ? 'स्रोत समीक्षा चेतावनी' : 'Source Conflict Flagged for Review'}
+            title={
+              isHi
+                ? 'उपलब्ध स्रोतों में असंगति दिखी — आधिकारिक पोर्टल से पुष्टि करें'
+                : 'Sources Appear Inconsistent — Confirm Officially'
+            }
           >
+            <p className="mb-1.5 text-xs font-medium">
+              {isHi
+                ? 'संबंधित दस्तावेज़ों में भिन्न या अद्यतन जानकारी पाई गई है। हक़ बिना पुष्टि किसी एक को अंतिम नहीं मानता — नीचे दी गई तिथियां और मूल स्रोत स्वयं देखें।'
+                : 'Retrieved official records show differences across versions, dates, or jurisdictions. Haq does not guess which controls without confirmation — compare dates and sources below.'}
+            </p>
             <ul className="list-disc space-y-1 pl-4">
+              {(data.contradiction_report?.contradictions ?? [])
+                .filter(
+                  (ci) =>
+                    ci.type === 'conflicting_documents' ||
+                    ci.severity === 'high' ||
+                    ci.requires_human_review === true
+                )
+                .map((ci, idx) => (
+                  <li key={`cr-${idx}`}>
+                    {ci.description}
+                    {ci.document_ids.length > 0 ? ` (${ci.document_ids.join(', ')})` : ''}
+                  </li>
+                ))}
               {conflictWarnings.map((cw, idx) => (
-                <li key={cw.id || idx}>
+                <li key={cw.id || `cw-${idx}`}>
                   {(isHi ? cw.summary_hi : cw.summary_en) ||
                     cw.description ||
                     (isHi
@@ -1050,7 +1482,37 @@ export function GuidanceView({
                       : 'Potentially conflicting source details flagged — verify directly on the official portal.')}
                 </li>
               ))}
+              {(data.evidence_reasoning?.conflicting_sources ?? [])
+                .filter(
+                  (ec) =>
+                    !(data.contradiction_report?.contradictions ?? []).some(
+                      (ci) => ci.description === ec.description
+                    )
+                )
+                .map((ec, idx) => (
+                  <li key={`ev-conf-${idx}`}>{ec.description}</li>
+                ))}
             </ul>
+          </AlertBanner>
+        )}
+
+        {/* Transparent No-Reliable-Source Disclosure */}
+        {(data.reliability_assessment?.outcome === 'no_sufficiently_reliable_source_found' ||
+          (data.sources.length === 0 && (data.structured_evidence?.length ?? 0) === 0)) && (
+          <AlertBanner
+            tone="warn"
+            urgent={false}
+            title={
+              isHi
+                ? 'इस प्रश्न के लिए कोई विश्वसनीय आधिकारिक स्रोत नहीं मिला'
+                : 'No Verified Official Source Matched Directly'
+            }
+          >
+            <p>
+              {isHi
+                ? 'हक़ को इस स्थिति के लिए सीधे मेल खाने वाला सत्यापित दस्तावेज़ नहीं मिला, इसलिए कोई नकली लिंक या अनुमान नहीं दिया गया है। कृपया विवरण जोड़ें या DLSA (15100) से सलाह लें।'
+                : 'Haq found no direct verified source for this exact detail and will not invent citations. Add missing jurisdiction/department details below or call DLSA (15100).'}
+            </p>
           </AlertBanner>
         )}
 
@@ -1153,28 +1615,38 @@ export function GuidanceView({
               </span>
             </h3>
             <div className="grid gap-3 sm:grid-cols-2">
-              {combinedIssues.map((issue, i) => (
-                <Card key={`${issue.domain}-${issue.sub_issue || i}`} surface="default" padding="sm" className="min-w-0 space-y-2">
-                  <p className="text-base font-bold leading-snug text-[var(--haq-ink)]">
-                    {issue.title}
-                  </p>
-                  {issue.summary && (
-                    <p className="text-sm leading-relaxed text-[var(--haq-ink-muted)]">
-                      {issue.summary}
+              {combinedIssues.map((issue, i) => {
+                const relNote =
+                  situationRelationMap.get((issue.sub_issue || issue.domain || '').toLowerCase()) ||
+                  situationRelationMap.get(issue.title.toLowerCase());
+                return (
+                  <Card key={`${issue.domain}-${issue.sub_issue || i}`} surface="default" padding="sm" className="min-w-0 space-y-2">
+                    <p className="text-base font-bold leading-snug text-[var(--haq-ink)]">
+                      {issue.title}
                     </p>
-                  )}
-                  {issue.recommended_route && (
-                    <div>
-                      <StatusBadge size="sm" tone="accent" label={issue.recommended_route} />
-                    </div>
-                  )}
-                  {issue.source_ids.length > 0 && (
-                    <div className="flex flex-wrap gap-1.5 pt-0.5">
-                      {renderSourceTags(issue.source_ids)}
-                    </div>
-                  )}
-                </Card>
-              ))}
+                    {issue.summary && (
+                      <p className="text-sm leading-relaxed text-[var(--haq-ink-muted)]">
+                        {issue.summary}
+                      </p>
+                    )}
+                    {relNote && (
+                      <p className="text-xs leading-relaxed text-[var(--haq-ink-muted)]">
+                        {relNote}
+                      </p>
+                    )}
+                    {issue.recommended_route && (
+                      <div>
+                        <StatusBadge size="sm" tone="accent" label={issue.recommended_route} />
+                      </div>
+                    )}
+                    {issue.source_ids.length > 0 && (
+                      <div className="flex flex-wrap gap-1.5 pt-0.5">
+                        {renderSourceTags(issue.source_ids)}
+                      </div>
+                    )}
+                  </Card>
+                );
+              })}
             </div>
           </Card>
         )}
@@ -1187,6 +1659,26 @@ export function GuidanceView({
           <p className="max-w-[var(--haq-measure-prose)] text-base leading-relaxed text-[var(--haq-ink)]">
             {data.what_this_means}
           </p>
+          {(data.sources.length > 1 || (data.structured_evidence?.length ?? 0) > 1) && (
+            <div className="space-y-1.5 pt-1">
+              <p className="text-xs font-semibold text-[var(--haq-ink-muted)]">
+                {isHi
+                  ? `यह जानकारी ${data.sources.length} आधिकारिक स्रोतों से मिलाकर तैयार की गई है (नीचे स्रोत देखें):`
+                  : `Supported by ${data.sources.length} official sources (jump to evidence below):`}
+              </p>
+              <div className="flex flex-wrap gap-1.5">
+                {data.sources.map((src) => (
+                  <a
+                    key={src.id}
+                    href={`#haq-source-${src.id}`}
+                    className="inline-flex min-h-[44px] items-center rounded-full border border-[var(--haq-info-border)] bg-[var(--haq-info-surface)] px-3 py-2 text-xs font-semibold text-[var(--haq-info-surface-ink)] hover:underline"
+                  >
+                    {src.title}
+                  </a>
+                ))}
+              </div>
+            </div>
+          )}
           {(data.recommended_route.label || data.recommended_route.distinction_note) && (
             <div className="rounded-[var(--haq-radius-md)] border border-[var(--haq-accent-border)] bg-[var(--haq-accent-surface)] p-3.5 text-[var(--haq-accent-surface-ink)]">
               {data.recommended_route.label ? (
@@ -1233,26 +1725,34 @@ export function GuidanceView({
       </Card>
 
       {/* Rights & Options */}
-      {data.rights_and_options.length > 0 && (
+      {sanitizedRightsAndOptions.length > 0 && (
         <Card as="section" padding="lg" className="space-y-4">
           <h2 className="flex items-center gap-2 text-xl font-bold leading-snug text-[var(--haq-ink)]">
             <Scale className="h-5 w-5 shrink-0 text-[var(--haq-accent)]" strokeWidth={1.85} aria-hidden="true" />
             <span>{isHi ? 'संभावित अधिकार और विकल्प' : 'What Your Rights & Options May Be'}</span>
           </h2>
           <div className="space-y-3">
-            {data.rights_and_options.map((opt, idx) => (
-              <Card key={idx} surface="muted" padding="sm" className="space-y-2">
-                <h3 className="text-base font-bold leading-snug text-[var(--haq-ink)]">
-                  {opt.title}
-                </h3>
-                <p className="max-w-[var(--haq-measure-prose)] text-sm leading-relaxed text-[var(--haq-ink-muted)]">
-                  {opt.plain_explanation}
-                </p>
-                <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
-                  {renderSourceTags(opt.source_ids)}
-                </div>
-              </Card>
-            ))}
+            {sanitizedRightsAndOptions.map((opt, idx) => {
+              const tierLabel = rightsClaimTierMap.get(idx);
+              return (
+                <Card key={idx} surface="muted" padding="sm" className="space-y-2">
+                  <div className="flex flex-wrap items-start justify-between gap-2">
+                    <h3 className="text-base font-bold leading-snug text-[var(--haq-ink)]">
+                      {opt.title}
+                    </h3>
+                    {tierLabel && (
+                      <StatusBadge size="sm" tone="info" label={tierLabel} />
+                    )}
+                  </div>
+                  <p className="max-w-[var(--haq-measure-prose)] text-sm leading-relaxed text-[var(--haq-ink-muted)]">
+                    {opt.plain_explanation}
+                  </p>
+                  <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                    {renderSourceTags(opt.source_ids)}
+                  </div>
+                </Card>
+              );
+            })}
           </div>
         </Card>
       )}
@@ -1260,30 +1760,71 @@ export function GuidanceView({
       {/* Numbered Action Workflow */}
       {data.workflow_steps.length > 0 && (
         <section className="space-y-3" aria-labelledby="haq-workflow-steps-heading">
-          <h2
-            id="haq-workflow-steps-heading"
-            className="px-1 text-xl font-bold leading-snug text-[var(--haq-ink)]"
-          >
-            {isHi ? 'कदम-दर-कदम क्या करें' : 'Recommended Next Steps'}
-          </h2>
+          <div className="space-y-1 px-1">
+            <h2
+              id="haq-workflow-steps-heading"
+              className="text-xl font-bold leading-snug text-[var(--haq-ink)]"
+            >
+              {isHi ? 'कदम-दर-कदम क्या करें' : 'Recommended Next Steps'}
+            </h2>
+            <p className="text-xs leading-relaxed text-[var(--haq-ink-muted)]">
+              {isHi
+                ? 'हक़ आपकी ओर से कोई आवेदन जमा नहीं करता और न ही विभाग से संपर्क करता है — जैसे-जैसे आप कदम पूरा करें, स्वयं पूर्ण चिह्नित करें।'
+                : 'Haq does not submit applications or contact authorities on your behalf — mark each action complete yourself as you carry it out.'}
+            </p>
+          </div>
           {data.workflow_steps.map((step) => {
             const isStepCopied = copyFeedback?.step === step.step && copyFeedback.ok;
+            const isStepDone = completedStepSet.has(step.step);
+            const firstOfficialUrl = (step.source_ids ?? [])
+              .map((id) => safeHttpUrl(sourceMap.get(id)?.official_url || evidenceBySourceId.get(id)?.original_url))
+              .find((u): u is string => Boolean(u));
             return (
-              <Card key={step.step} as="article" padding="lg">
+              <Card
+                key={step.step}
+                as="article"
+                padding="lg"
+                className={isStepDone ? 'border-[var(--haq-safe-border)] bg-[var(--haq-safe-surface)]/30' : undefined}
+              >
                 <div className="flex items-start gap-3">
                   <span
                     aria-hidden="true"
-                    className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[var(--haq-accent)] text-base font-bold tabular-nums text-[var(--haq-accent-ink)]"
+                    className={[
+                      'flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-base font-bold tabular-nums',
+                      isStepDone
+                        ? 'bg-[var(--haq-safe)] text-[var(--haq-safe-ink)]'
+                        : 'bg-[var(--haq-accent)] text-[var(--haq-accent-ink)]',
+                    ].join(' ')}
                   >
-                    {step.step}
+                    {isStepDone ? <Check className="h-5 w-5" strokeWidth={2.2} /> : step.step}
                   </span>
                   <div className="min-w-0 flex-1 space-y-3">
-                    <h3 className="text-base font-bold leading-snug text-[var(--haq-ink)] sm:text-lg">
-                      <span className="sr-only">
-                        {isHi ? `कदम ${step.step}: ` : `Step ${step.step}: `}
-                      </span>
-                      {step.title}
-                    </h3>
+                    <div className="flex flex-wrap items-start justify-between gap-2">
+                      <h3 className="text-base font-bold leading-snug text-[var(--haq-ink)] sm:text-lg">
+                        <span className="sr-only">
+                          {isHi ? `कदम ${step.step}: ` : `Step ${step.step}: `}
+                        </span>
+                        {step.title}
+                      </h3>
+                      {onToggleStepComplete && (
+                        <Button
+                          variant={isStepDone ? 'safe' : 'secondary'}
+                          size="sm"
+                          aria-pressed={isStepDone}
+                          onClick={() => onToggleStepComplete(step.step)}
+                          leftIcon={<CheckCircle2 className="h-4 w-4" strokeWidth={1.85} />}
+                          className="no-print min-h-[44px]"
+                        >
+                          {isStepDone
+                            ? isHi
+                              ? 'मेरे द्वारा पूर्ण'
+                              : 'Done (by me)'
+                            : isHi
+                              ? 'पूर्ण चिह्नित करें'
+                              : 'Mark done'}
+                        </Button>
+                      )}
+                    </div>
                     <p className="max-w-[var(--haq-measure-prose)] text-base leading-relaxed text-[var(--haq-ink)]">
                       {step.action}
                     </p>
@@ -1372,8 +1913,19 @@ export function GuidanceView({
                       </p>
                     )}
 
-                    <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                    <div className="flex flex-wrap items-center gap-2 pt-1">
                       {renderSourceTags(step.source_ids)}
+                      {firstOfficialUrl && (
+                        <a
+                          href={firstOfficialUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="no-print inline-flex min-h-[44px] items-center gap-1.5 rounded-[var(--haq-radius-md)] border border-[var(--haq-border-strong)] bg-[var(--haq-surface)] px-3 py-2 text-xs font-bold text-[var(--haq-ink)] transition-colors hover:bg-[var(--haq-surface-muted)]"
+                        >
+                          <span>{isHi ? 'आधिकारिक पोर्टल' : 'Official link'}</span>
+                          <ExternalLink className="h-3.5 w-3.5 shrink-0" strokeWidth={1.85} aria-hidden="true" />
+                        </a>
+                      )}
                     </div>
                   </div>
                 </div>
@@ -1381,6 +1933,51 @@ export function GuidanceView({
             );
           })}
         </section>
+      )}
+
+      {/* What You May Need (Conditional Documents Summary) */}
+      {requiredDocsSummary.length > 0 && (
+        <Card as="section" padding="lg" className="space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="flex items-center gap-2 text-xl font-bold leading-snug text-[var(--haq-ink)]">
+              <ClipboardList className="h-5 w-5 shrink-0 text-[var(--haq-accent)]" strokeWidth={1.85} aria-hidden="true" />
+              <span>{isHi ? 'क्या आवश्यक हो सकता है (दस्तावेज़ व विवरण)' : 'What You May Need'}</span>
+            </h2>
+            {onOpenChecklist && (
+              <Button variant="secondary" size="sm" onClick={onOpenChecklist} className="no-print min-h-[44px]">
+                {isHi ? 'पूरी दस्तावेज़ सूची देखें' : 'Open full checklist'}
+              </Button>
+            )}
+          </div>
+          <ul className="grid gap-2 sm:grid-cols-2">
+            {requiredDocsSummary.map((doc, idx) => (
+              <li
+                key={`${doc.label}-${idx}`}
+                className="flex flex-col justify-between gap-1.5 rounded-[var(--haq-radius-md)] border border-[var(--haq-border)] bg-[var(--haq-surface-muted)] p-3 text-sm"
+              >
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                  <span className="font-bold text-[var(--haq-ink)]">{doc.label}</span>
+                  <StatusBadge
+                    size="sm"
+                    tone={doc.requirement_level === 'source_specified' ? 'info' : 'neutral'}
+                    label={
+                      doc.requirement_level === 'source_specified'
+                        ? isHi
+                          ? 'स्रोत में वर्णित'
+                          : 'Source-cited'
+                        : isHi
+                          ? 'सामान्यतः उपयोगी'
+                          : 'Commonly useful'
+                    }
+                  />
+                </div>
+                {doc.where_to_get && (
+                  <p className="text-xs leading-relaxed text-[var(--haq-ink-muted)]">{doc.where_to_get}</p>
+                )}
+              </li>
+            ))}
+          </ul>
+        </Card>
       )}
 
       {/* Conversational Follow-Up Bar */}
@@ -1559,19 +2156,27 @@ export function GuidanceView({
       )}
 
       {/* Verified Official Contacts & Human Referral */}
-      {data.contacts.length > 0 && (
+      {(data.contacts.length > 0 || (data.decision_plan?.human_assistance?.verified_channels?.length ?? 0) > 0) && (
         <Card as="section" padding="lg" className="space-y-4">
           <div className="space-y-1">
             <h2 className="flex items-center gap-2 text-xl font-bold leading-snug text-[var(--haq-ink)]">
               <PhoneCall className="h-5 w-5 shrink-0 text-[var(--haq-safe)]" strokeWidth={1.85} aria-hidden="true" />
               <span>{isHi ? 'मानव सहायता और आधिकारिक संपर्क' : 'Get Human Assistance & Verified Contacts'}</span>
             </h2>
-            {data.human_referral.reason && (
+            {(data.human_referral.reason || data.decision_plan?.human_assistance?.reason) && (
               <p className="max-w-[var(--haq-measure-prose)] text-sm font-medium leading-relaxed text-[var(--haq-ink-muted)]">
-                {data.human_referral.reason}
+                {data.human_referral.reason || data.decision_plan?.human_assistance?.reason}
               </p>
             )}
           </div>
+
+          {data.contacts.length === 0 && (data.decision_plan?.human_assistance?.verified_channels?.length ?? 0) > 0 && (
+            <ul className="list-disc space-y-1 pl-5 text-sm text-[var(--haq-ink)]">
+              {data.decision_plan?.human_assistance.verified_channels.map((ch) => (
+                <li key={ch}>{ch}</li>
+              ))}
+            </ul>
+          )}
 
           <div className="grid gap-3 sm:grid-cols-2">
             {data.contacts.map((c) => {
@@ -1614,9 +2219,13 @@ export function GuidanceView({
                           icon={<ShieldCheck className="h-4 w-4" strokeWidth={1.85} />}
                           label={
                             c.verification_status === 'verified'
-                              ? isHi
-                                ? 'सत्यापित'
-                                : 'Verified'
+                              ? c.last_verified_at
+                                ? isHi
+                                  ? `सत्यापित: ${c.last_verified_at.slice(0, 10)}`
+                                  : `Verified: ${c.last_verified_at.slice(0, 10)}`
+                                : isHi
+                                  ? 'आधिकारिक निर्देशिका'
+                                  : 'Official directory'
                               : c.verification_status
                           }
                         />
@@ -1672,114 +2281,23 @@ export function GuidanceView({
         </Card>
       )}
 
-      {/* Official Sources */}
-      {data.sources.length > 0 && (
-        <Card as="section" padding="lg" className="space-y-4">
-          <h2 className="flex items-center gap-2 text-xl font-bold leading-snug text-[var(--haq-ink)]">
-            <BookOpen className="h-5 w-5 shrink-0 text-[var(--haq-safe)]" strokeWidth={1.85} aria-hidden="true" />
-            <span>{isHi ? 'आधिकारिक स्रोत (Sources)' : 'Official Sources'}</span>
-          </h2>
-          <ul className="space-y-3">
-            {data.sources.map((src) => {
-              const ground = evaluateSourceGroundStatus(src);
-              const matchedPassage = passagesBySourceId.get(src.id);
-              const passageExcerpt = matchedPassage
-                ? isHi
-                  ? matchedPassage.excerpt_hi || matchedPassage.excerpt_en
-                  : matchedPassage.excerpt_en
-                : '';
-              return (
-                <li
-                  key={src.id}
-                  className="min-w-0 space-y-2 rounded-[var(--haq-radius-md)] border border-[var(--haq-border)] bg-[var(--haq-surface-muted)] p-3.5"
-                >
-                  <div className="flex flex-wrap items-start justify-between gap-2">
-                    <h3 className="min-w-0 text-base font-bold leading-snug text-[var(--haq-ink)]">
-                      {src.title}
-                    </h3>
-                    <StatusBadge
-                      size="sm"
-                      tone={ground.isVerified ? 'safe' : 'warn'}
-                      icon={
-                        ground.isVerified ? (
-                          <ShieldCheck className="h-4 w-4" strokeWidth={1.85} />
-                        ) : (
-                          <AlertTriangle className="h-4 w-4" strokeWidth={1.85} />
-                        )
-                      }
-                      label={
-                        ground.isVerified
-                          ? isHi
-                            ? `सत्यापित: ${src.last_verified_at}`
-                            : `Verified: ${src.last_verified_at}`
-                          : src.last_verified_at
-                            ? isHi
-                              ? `पुनः जांचें: ${src.last_verified_at}`
-                              : `Recheck Needed: ${src.last_verified_at}`
-                            : isHi
-                              ? 'अपूर्ण स्रोत विवरण'
-                              : 'Unverified Source Metadata'
-                      }
-                    />
-                  </div>
-                  <div className="space-y-1 text-xs leading-relaxed text-[var(--haq-ink-muted)]">
-                    <p>
-                      {src.section_or_page} · {src.jurisdiction}
-                      {src.effective_date ? (
-                        <>
-                          {' · '}
-                          <strong className="text-[var(--haq-ink)]">
-                            {isHi ? 'प्रभावी तिथि: ' : 'Effective: '}
-                          </strong>
-                          {src.effective_date}
-                        </>
-                      ) : null}
-                    </p>
-                    <p>
-                      <strong className="text-[var(--haq-ink)]">
-                        {isHi ? 'जारीकर्ता प्राधिकारी: ' : 'Issuing authority: '}
-                      </strong>
-                      {src.issuing_authority}
-                      {src.act_or_notification_no ? (
-                        <>
-                          {' · '}
-                          <strong className="text-[var(--haq-ink)]">
-                            {isHi ? 'अधिनियम / अधिसूचना: ' : 'Act / Notification No.: '}
-                          </strong>
-                          {src.act_or_notification_no}
-                        </>
-                      ) : null}
-                      {' · '}
-                      <strong className="text-[var(--haq-ink)]">
-                        {isHi ? 'स्थिति: ' : 'Status: '}
-                      </strong>
-                      {src.amendment_status}
-                    </p>
-                  </div>
-                  {passageExcerpt && (
-                    <blockquote className="rounded-[var(--haq-radius-sm)] border-l-2 border-[var(--haq-info)] bg-[var(--haq-surface)] px-3 py-2 text-xs leading-relaxed text-[var(--haq-ink)]">
-                      {matchedPassage?.section ? (
-                        <span className="mb-0.5 block font-bold text-[var(--haq-info)]">
-                          {matchedPassage.section}
-                        </span>
-                      ) : null}
-                      {passageExcerpt}
-                    </blockquote>
-                  )}
-                  <div className="min-w-0">
-                    <SourceRefTag
-                      sourceId={src.id}
-                      label={src.official_url}
-                      href={safeHttpUrl(src.official_url)}
-                      verified={ground.isVerified}
-                    />
-                  </div>
-                </li>
-              );
-            })}
-          </ul>
-        </Card>
-      )}
+      {/* Official Sources & Supporting Evidence Passages */}
+      <SourceEvidenceList
+        sources={data.sources}
+        structuredEvidence={scopedStructuredEvidence}
+        retrievedPassages={data.retrieved_passages}
+        contradictionReport={data.contradiction_report}
+        evidenceReasoning={data.evidence_reasoning}
+        jurisdictionApplicability={data.jurisdiction_applicability}
+        lang={lang}
+      />
+
+      {/* Expandable Research Transparency Section (Collapsed by Default) */}
+      <ResearchDetailsPanel
+        data={{ ...data, structured_evidence: scopedStructuredEvidence }}
+        jurisdictionLabel={jurisdictionLabel}
+        lang={lang}
+      />
 
       {/* Unverified Newly Discovered Official-Domain Portals (Kept Strictly Separate from Verified Sources) */}
       {discoveredSources.length > 0 && (
@@ -1844,7 +2362,7 @@ export function GuidanceView({
         icon={<AlertCircle className="h-5 w-5 text-[var(--haq-accent)]" strokeWidth={1.85} />}
       >
         <ul className="list-disc space-y-1.5 pl-5 text-sm leading-relaxed text-[var(--haq-ink-muted)]">
-          {data.limitations.map((lim, i) => (
+          {combinedLimitations.map((lim, i) => (
             <li key={i}>{lim}</li>
           ))}
         </ul>

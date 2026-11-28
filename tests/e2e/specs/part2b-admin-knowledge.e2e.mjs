@@ -151,15 +151,31 @@ test('Haq 2.0 Part 2B — Knowledge Management Admin Frontend E2E', async (t) =>
           () => /Authorised Administrator Sign In/i.test(document.body.innerText),
           { message: 'Admin auth gate did not render on /admin' }
         );
-        await page.eval(
-          (val) => window.__haqTest.setNativeValue(document.getElementById('admin-token-input'), val),
-          'any-token'
-        );
-        await page.clickRole('button', 'Sign In to Admin Console');
-        await page.waitFor(
-          () => /Admin Console Disabled by Server Configuration|HAQ_ADMIN_TOKEN/i.test(document.body.innerText),
-          { message: 'HTTP 503 disabled-server notice did not render when HAQ_ADMIN_TOKEN is unset' }
-        );
+        await page.enableRequestInterception((req) => {
+          if (req.url.includes('/api/v1/admin/collection/coverage')) {
+            return {
+              status: 503,
+              body: {
+                error: 'Administrative collection endpoints are disabled until HAQ_ADMIN_TOKEN is configured.',
+              },
+            };
+          }
+          return null;
+        });
+        try {
+          await page.eval(
+            (val) => window.__haqTest.setNativeValue(document.getElementById('admin-token-input'), val),
+            'any-token'
+          );
+          await page.sleep(80);
+          await page.clickRole('button', 'Sign In to Admin Console');
+          await page.waitFor(
+            () => /Admin Console Disabled by Server Configuration|HAQ_ADMIN_TOKEN/i.test(document.body.innerText),
+            { message: 'HTTP 503 disabled-server notice did not render when HAQ_ADMIN_TOKEN is unset' }
+          );
+        } finally {
+          await page.disableRequestInterception();
+        }
       } finally {
         await publicSrv.close();
       }

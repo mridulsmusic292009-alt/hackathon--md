@@ -3,6 +3,8 @@ import {
   AlertTriangle,
   BookOpen,
   CheckCircle2,
+  ExternalLink,
+  Eye,
   FileText,
   Search,
 } from 'lucide-react';
@@ -10,8 +12,14 @@ import {
   fetchDomainsRegistry,
   fetchSources,
   getLocalizedApiError,
+  searchRetrievalEvidence,
 } from '../api/client';
-import type { DomainInfo, LegalSourceDetail, UILanguage } from '../types';
+import type {
+  DomainInfo,
+  LegalSourceDetail,
+  StructuredEvidence,
+  UILanguage,
+} from '../types';
 import {
   AlertBanner,
   Button,
@@ -22,6 +30,7 @@ import {
   InfoPanel,
   Input,
   LoadingSkeleton,
+  Modal,
   PageHeader,
   Select,
   SourceRefTag,
@@ -146,8 +155,37 @@ export function SourcesView({ lang }: Props) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<unknown>(null);
   const [reloadNonce, setReloadNonce] = useState(0);
+  const [detailSource, setDetailSource] = useState<LegalSourceDetail | null>(null);
+  const [detailPassages, setDetailPassages] = useState<StructuredEvidence[]>([]);
+  const [passagesLoading, setPassagesLoading] = useState(false);
+  const [passagesError, setPassagesError] = useState<unknown>(null);
   const hasDomainsRef = useRef(false);
   hasDomainsRef.current = domains.length > 0;
+
+  async function handleInspectSource(src: LegalSourceDetail) {
+    setDetailSource(src);
+    setDetailPassages([]);
+    setPassagesError(null);
+    setPassagesLoading(true);
+    try {
+      const res = await searchRetrievalEvidence({
+        query: `${src.title} ${src.section_ref || ''}`.trim().slice(0, 200),
+        filters: {
+          jurisdiction_codes: [src.jurisdiction_code],
+          include_historical: true,
+          include_unverified: true,
+          strict_jurisdiction: false,
+        },
+        page_size: 4,
+      });
+      const matched = res.evidence.filter((e) => e.source_id === src.id);
+      setDetailPassages(matched.length > 0 ? matched : res.evidence.slice(0, 3));
+    } catch (err) {
+      setPassagesError(err);
+    } finally {
+      setPassagesLoading(false);
+    }
+  }
 
   useEffect(() => {
     if (hasDomainsRef.current) return;
@@ -478,18 +516,160 @@ export function SourcesView({ lang }: Props) {
                       ? `स्रोत आईडी: ${src.id} · प्रभावी तिथि: ${src.effective_date} · स्थिति: ${amendMeta.hi}`
                       : `Record ID: ${src.id} · Effective: ${src.effective_date} · Status: ${amendMeta.en}`}
                   </p>
-                  <SourceRefTag
-                    sourceId={src.id}
-                    label={src.official_url}
-                    href={src.official_url}
-                    verified={!src.verification_warning}
-                  />
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      leftIcon={<Eye className="h-4 w-4" strokeWidth={1.85} />}
+                      onClick={() => handleInspectSource(src)}
+                    >
+                      {isHi ? 'विवरण व अंश देखें' : 'Inspect Details'}
+                    </Button>
+                    <SourceRefTag
+                      sourceId={src.id}
+                      label={src.official_url}
+                      href={src.official_url}
+                      verified={!src.verification_warning}
+                    />
+                  </div>
                 </div>
               </Card>
             );
           })}
         </section>
       )}
+
+      {/* Source & Passage Details Modal (Phase 7) */}
+      <Modal
+        open={Boolean(detailSource)}
+        onClose={() => setDetailSource(null)}
+        title={detailSource ? detailSource.title : isHi ? 'स्रोत विवरण' : 'Source Details'}
+        subtitle={
+          detailSource
+            ? `${detailSource.id} · ${getJurisdictionLabel(detailSource.jurisdiction_code, isHi)}`
+            : ''
+        }
+        closeLabel={isHi ? 'स्रोत विवरण बंद करें' : 'Close source details'}
+        size="xl"
+        footer={
+          detailSource ? (
+            <>
+              <Button variant="secondary" onClick={() => setDetailSource(null)}>
+                {isHi ? 'बंद करें' : 'Close'}
+              </Button>
+              <a
+                href={detailSource.official_url}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex min-h-[44px] items-center gap-1.5 rounded-[var(--haq-radius-md)] border border-[var(--haq-primary)] bg-[var(--haq-primary)] px-4 py-2 text-sm font-bold text-[var(--haq-primary-ink)] hover:bg-[var(--haq-primary-hover)]"
+              >
+                <span>{isHi ? 'मूल दस्तावेज़ खोलें' : 'Open Original Source'}</span>
+                <ExternalLink className="h-4 w-4" strokeWidth={1.85} aria-hidden="true" />
+              </a>
+            </>
+          ) : null
+        }
+      >
+        {detailSource ? (
+          <div className="space-y-4">
+            <dl className="grid gap-3 rounded-[var(--haq-radius-md)] border border-[var(--haq-border)] bg-[var(--haq-bg)] p-3.5 text-xs sm:grid-cols-2">
+              <div>
+                <dt className="font-bold text-[var(--haq-ink-muted)]">
+                  {isHi ? 'जारीकर्ता प्राधिकारी' : 'Issuing Authority'}
+                </dt>
+                <dd className="mt-0.5 font-semibold text-[var(--haq-ink)]">
+                  {detailSource.issuing_authority}
+                </dd>
+              </div>
+              <div>
+                <dt className="font-bold text-[var(--haq-ink-muted)]">
+                  {isHi ? 'धारा / संदर्भ / क्रमांक' : 'Section / Reference / Act No.'}
+                </dt>
+                <dd className="mt-0.5 font-semibold text-[var(--haq-ink)]">
+                  {[detailSource.act_or_notification_no, detailSource.section_ref]
+                    .filter(Boolean)
+                    .join(' · ') || '—'}
+                </dd>
+              </div>
+              <div>
+                <dt className="font-bold text-[var(--haq-ink-muted)]">
+                  {isHi ? 'प्रभावी तिथि / अंतिम जांच' : 'Effective Date / Last Verified'}
+                </dt>
+                <dd className="mt-0.5 font-semibold text-[var(--haq-ink)]">
+                  {detailSource.effective_date} / {detailSource.last_verified_at}
+                </dd>
+              </div>
+              <div>
+                <dt className="font-bold text-[var(--haq-ink-muted)]">
+                  {isHi ? 'समीक्षा व संशोधन स्थिति' : 'Review & Amendment Status'}
+                </dt>
+                <dd className="mt-0.5 font-semibold text-[var(--haq-ink)]">
+                  {detailSource.review_status} · {detailSource.amendment_status}
+                </dd>
+              </div>
+            </dl>
+
+            <div className="space-y-1.5">
+              <h3 className="text-sm font-bold text-[var(--haq-ink)]">
+                {isHi ? 'सरल भाषा व्याख्या' : 'Plain-Language Summary'}
+              </h3>
+              <p className="text-sm leading-relaxed text-[var(--haq-ink)]">
+                {isHi ? detailSource.content_hi_plain : detailSource.content_en}
+              </p>
+            </div>
+
+            <div className="space-y-2">
+              <h3 className="text-sm font-bold text-[var(--haq-ink)]">
+                {isHi ? 'इंडेक्स किए गए प्रासंगिक अंश (Passages)' : 'Indexed Supporting Passages'}
+              </h3>
+              {passagesLoading ? (
+                <LoadingSkeleton
+                  lines={2}
+                  label={isHi ? 'दस्तावेज़ अंश खोजे जा रहे हैं...' : 'Loading relevant document passages...'}
+                />
+              ) : passagesError !== null ? (
+                <ErrorState
+                  title={isHi ? 'अंश लोड नहीं हो सके' : 'Could not load document passages'}
+                  message={getLocalizedApiError(passagesError, lang)}
+                  onRetry={() => handleInspectSource(detailSource)}
+                />
+              ) : detailPassages.length === 0 ? (
+                <p className="text-xs text-[var(--haq-ink-muted)]">
+                  {isHi
+                    ? 'इस स्रोत के लिए अलग इंडेक्स अंश उपलब्ध नहीं हैं — ऊपर मूल आधिकारिक लिंक देखें।'
+                    : 'No separate excerpt passages indexed for this record — open the original official source link below.'}
+                </p>
+              ) : (
+                <ul className="space-y-2">
+                  {detailPassages.map((ev) => (
+                    <li
+                      key={ev.evidence_id}
+                      className="space-y-1 rounded-[var(--haq-radius-md)] border border-[var(--haq-border)] bg-[var(--haq-surface-muted)] p-3 text-xs"
+                    >
+                      <div className="font-bold text-[var(--haq-ink)]">
+                        {ev.document_title}
+                        {ev.section_or_heading ? ` — ${ev.section_or_heading}` : ''}
+                        {ev.page_number ? ` (${isHi ? 'पृष्ठ' : 'Page'} ${ev.page_number})` : ''}
+                      </div>
+                      <p className="leading-relaxed text-[var(--haq-ink)]">{ev.relevant_passage}</p>
+                      <div className="text-[11px] text-[var(--haq-ink-muted)]">
+                        {[
+                          ev.publication_date ? `${isHi ? 'प्रकाशन' : 'Published'}: ${ev.publication_date}` : null,
+                          ev.effective_date ? `${isHi ? 'प्रभावी' : 'Effective'}: ${ev.effective_date}` : null,
+                          `${isHi ? 'संस्करण' : 'Version'}: v${ev.document_version}`,
+                          ev.verification_status,
+                        ]
+                          .filter(Boolean)
+                          .join(' · ')}
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          </div>
+        ) : null}
+      </Modal>
     </div>
   );
 }

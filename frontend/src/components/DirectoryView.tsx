@@ -8,6 +8,7 @@ import {
   ShieldAlert,
 } from 'lucide-react';
 import {
+  fetchActionCentreAuthorities,
   fetchDirectory,
   fetchDomainsRegistry,
   getLocalizedApiError,
@@ -15,6 +16,7 @@ import {
 import { getRecentDirectoryIds, recordRecentDirectoryId } from '../storage/casesStore';
 import { loadUIPrefs } from '../storage/prefsStore';
 import type { DirectoryContact, DomainInfo, UILanguage } from '../types';
+import { SchemeDiscoveryView } from './SchemeDiscoveryView';
 import {
   Button,
   Card,
@@ -27,6 +29,7 @@ import {
   PageHeader,
   Select,
   StatusBadge,
+  Tabs,
 } from './ui';
 
 interface Props {
@@ -119,12 +122,14 @@ function filterCachedDirectory(
 
 export function DirectoryView({ lang }: Props) {
   const isHi = lang === 'hi';
+  const [subTab, setSubTab] = useState<'authorities' | 'schemes'>('authorities');
   const [query, setQuery] = useState('');
   const [debouncedQuery, setDebouncedQuery] = useState('');
   const [category, setCategory] = useState('');
   const [levelFilter, setLevelFilter] = useState('');
   const [domainFilter, setDomainFilter] = useState('');
   const [stateScope, setStateScope] = useState<DirectoryScope>(() => getInitialScope());
+  const [coverageNote, setCoverageNote] = useState<string | null>(null);
   const [domains, setDomains] = useState<DomainInfo[]>([]);
   const [contacts, setContacts] = useState<DirectoryContact[]>([]);
   const [allCache, setAllCache] = useState<DirectoryContact[]>([]);
@@ -223,6 +228,21 @@ export function DirectoryView({ lang }: Props) {
     return () => controller.abort();
   }, [debouncedQuery, category, levelFilter, domainFilter, stateScope, reloadNonce]);
 
+  // Enrich coverage notice from Part 5A /action-centre/authorities metadata
+  useEffect(() => {
+    const controller = new AbortController();
+    fetchActionCentreAuthorities({ state: stateScope, language: lang }, { signal: controller.signal })
+      .then((res) => {
+        if (!controller.signal.aborted && res?.coverage_note) {
+          setCoverageNote(res.coverage_note);
+        }
+      })
+      .catch(() => {
+        // Fallback copy handled cleanly in InfoPanel
+      });
+    return () => controller.abort();
+  }, [stateScope, lang]);
+
   const keyHelplines = allCache.filter(
     (c) => c.is_emergency || c.phone_number === '14567' || c.phone_number === '15100'
   );
@@ -277,10 +297,25 @@ export function DirectoryView({ lang }: Props) {
         title={isHi ? 'सत्यापित सरकारी सेवा डायरेक्टरी' : 'Verified Public Service Directory'}
         subtitle={
           isHi
-            ? 'केंद्र सरकार और उत्तर प्रदेश (लखनऊ) के सत्यापित हेल्पलाइन नंबर, आधिकारिक पोर्टल और कार्यालय।'
-            : 'Verified Central and Uttar Pradesh (Lucknow) helplines, official portals, and public offices.'
+            ? 'केंद्र सरकार और उत्तर प्रदेश (लखनऊ) के सत्यापित हेल्पलाइन नंबर, आधिकारिक पोर्टल, कार्यालय और सरकारी योजना खोज।'
+            : 'Verified Central and Uttar Pradesh (Lucknow) helplines, official portals, authorities, and scheme discovery.'
         }
       />
+
+      <Tabs<'authorities' | 'schemes'>
+        ariaLabel={isHi ? 'सेवाएं और योजनाएं' : 'Services and scheme tools'}
+        value={subTab}
+        onChange={setSubTab}
+        items={[
+          { id: 'authorities', label: isHi ? 'सत्यापित प्राधिकरण व हेल्पलाइन' : 'Verified Authorities & Helplines' },
+          { id: 'schemes', label: isHi ? 'सरकारी योजना खोज (Schemes)' : 'Scheme Discovery' },
+        ]}
+      />
+
+      {subTab === 'schemes' ? (
+        <SchemeDiscoveryView lang={lang} />
+      ) : (
+        <>
 
       {/* Emergency & Key Helplines Strip (always keeps 112 reachable) */}
       <Card
@@ -512,9 +547,10 @@ export function DirectoryView({ lang }: Props) {
         title={isHi ? 'सत्यापित कार्यक्षेत्र सूचना' : 'Verified Coverage Scope'}
       >
         <p className="text-xs leading-relaxed text-[var(--haq-ink-muted)]">
-          {isHi
-            ? 'यह डायरेक्टरी केवल सत्यापित केंद्रीय और उत्तर प्रदेश (लखनऊ) के सरकारी नंबर व पोर्टल दिखाती है। अन्य राज्यों के लिए स्थानीय राज्य पोर्टल देखें।'
-            : 'This directory lists verified Central Government and Uttar Pradesh (Lucknow) numbers and portals only. For other states, verify your local state portal.'}
+          {coverageNote ||
+            (isHi
+              ? 'यह डायरेक्टरी केवल सत्यापित केंद्रीय और उत्तर प्रदेश (लखनऊ) के सरकारी नंबर व पोर्टल दिखाती है। अन्य राज्यों के लिए स्थानीय राज्य पोर्टल देखें।'
+              : 'This directory lists verified Central Government and Uttar Pradesh (Lucknow) numbers and portals only. For other states, verify your local state portal.')}
         </p>
       </InfoPanel>
 
@@ -583,6 +619,17 @@ export function DirectoryView({ lang }: Props) {
                           tone={c.level === 'national' ? 'accent' : 'neutral'}
                           label={getLevelLabel(c)}
                         />
+                        {c.last_verified_at && (
+                          <StatusBadge
+                            size="sm"
+                            tone={c.verification_status === 'verified' ? 'safe' : 'warn'}
+                            label={
+                              isHi
+                                ? `सत्यापित: ${c.last_verified_at.slice(0, 10)}`
+                                : `Verified: ${c.last_verified_at.slice(0, 10)}`
+                            }
+                          />
+                        )}
                       </div>
                     </div>
 
@@ -644,6 +691,8 @@ export function DirectoryView({ lang }: Props) {
             })}
           </div>
         </section>
+      )}
+        </>
       )}
     </div>
   );

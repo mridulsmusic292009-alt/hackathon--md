@@ -22,6 +22,9 @@ const ALL_SPECS = [
   { group: 'ui', file: 'tests/e2e/specs/tier3-4-ui-journeys.e2e.mjs' },
   { group: 'ui', file: 'tests/e2e/specs/part1b-universal-frontend.e2e.mjs' },
   { group: 'ui', file: 'tests/e2e/specs/part2b-admin-knowledge.e2e.mjs' },
+  { group: 'ui', file: 'tests/e2e/specs/part3b-research-evidence.e2e.mjs' },
+  { group: 'ui', file: 'tests/e2e/specs/part4b-decision-experience.e2e.mjs' },
+  { group: 'ui', file: 'tests/e2e/specs/part5b-action-centre.e2e.mjs' },
 ];
 
 const selected = ALL_SPECS.filter((s) => {

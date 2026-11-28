@@ -17,6 +17,7 @@ import {
   upsertChecklistItem,
 } from '../storage/casesStore';
 import { readLocalJson, writeLocalJson } from '../storage/localStore';
+import { DraftWorkspace } from './DraftWorkspace';
 import {
   Button,
   Card,
@@ -31,6 +32,7 @@ import {
   Select,
   StatusBadge,
   SuccessBanner,
+  Tabs,
   Tooltip,
 } from './ui';
 
@@ -40,6 +42,7 @@ interface Props {
   selectedCaseId: string | null;
   onSelectCaseId: (id: string | null) => void;
   onCasesChange: (next: CitizenCase[]) => void;
+  initialSubTab?: 'checklist' | 'drafts';
 }
 
 const STANDALONE_META_KEY = 'checklist:standalone:meta:v1';
@@ -138,8 +141,11 @@ export function ChecklistView({
   selectedCaseId,
   onSelectCaseId,
   onCasesChange,
+  initialSubTab = 'checklist',
 }: Props) {
   const isHi = lang === 'hi';
+  const [subTab, setSubTab] = useState<'checklist' | 'drafts'>(initialSubTab);
+  const [reqFilter, setReqFilter] = useState<'all' | 'required' | 'optional' | 'missing'>('all');
   const [topic, setTopic] = useState<string>(() => {
     const savedMeta = readLocalJson<{ topic?: string }>(STANDALONE_META_KEY, {});
     return savedMeta.topic && TOPICS.some((t) => t.id === savedMeta.topic)
@@ -165,6 +171,10 @@ export function ChecklistView({
   function getCaseLabel(c: CitizenCase): string {
     return c.title?.trim() || (isHi ? 'नागरिक मार्गदर्शन मामला' : 'Citizen Guidance Case');
   }
+
+  useEffect(() => {
+    setSubTab(initialSubTab);
+  }, [initialSubTab]);
 
   // Auto-load standalone topic checklist on mount or when switching from a linked case to standalone
   useEffect(() => {
@@ -445,11 +455,20 @@ export function ChecklistView({
     const applicable = items.filter((x) => x.status !== 'not_applicable');
     const readyCount = applicable.filter((x) => x.status === 'available').length;
     const unavailableCount = applicable.filter((x) => x.status === 'unavailable').length;
+    const requiredCount = items.filter((x) => x.requirement_level === 'source_specified').length;
+    const optionalCount = items.filter((x) => x.requirement_level !== 'source_specified').length;
     const naCount = items.length - applicable.length;
     const totalApplicable = applicable.length;
     const pct = totalApplicable > 0 ? Math.round((readyCount / totalApplicable) * 100) : 0;
-    return { readyCount, unavailableCount, naCount, totalApplicable, pct };
+    return { readyCount, unavailableCount, requiredCount, optionalCount, naCount, totalApplicable, pct };
   }, [items]);
+
+  const filteredItems = useMemo(() => {
+    if (reqFilter === 'required') return items.filter((x) => x.requirement_level === 'source_specified');
+    if (reqFilter === 'optional') return items.filter((x) => x.requirement_level !== 'source_specified');
+    if (reqFilter === 'missing') return items.filter((x) => x.status === 'unavailable');
+    return items;
+  }, [items, reqFilter]);
 
   const statusLabels = {
     available: isHi ? 'तैयार है' : 'Available',
@@ -473,8 +492,8 @@ export function ChecklistView({
         title={isHi ? 'दस्तावेज़ व प्रमाण सूची' : 'Documents & Evidence Checklist'}
         subtitle={
           isHi
-            ? 'बिना किसी फाइल अपलोड के अपने ब्राउज़र में ही जांचें कि कौन से कागज़ तैयार हैं और कहां से मिलेंगे।'
-            : 'Track required and helpful records locally in your browser without uploading any files.'
+            ? 'बिना किसी फाइल अपलोड के अपने ब्राउज़र में ही जांचें कि कौन से कागज़ तैयार हैं, और आवेदन ड्राफ्ट तैयार करें।'
+            : 'Track required and missing records locally without uploading files, and prepare reviewable drafts.'
         }
         badge={
           <StatusBadge
@@ -484,6 +503,21 @@ export function ChecklistView({
           />
         }
       />
+
+      <Tabs<'checklist' | 'drafts'>
+        ariaLabel={isHi ? 'दस्तावेज़ और ड्राफ्ट' : 'Documents and drafts'}
+        value={subTab}
+        onChange={setSubTab}
+        items={[
+          { id: 'checklist', label: isHi ? 'दस्तावेज़ सूची (Checklist)' : 'Document Checklist' },
+          { id: 'drafts', label: isHi ? 'ड्राफ्ट कार्यक्षेत्र (Drafts)' : 'Draft Workspace' },
+        ]}
+      />
+
+      {subTab === 'drafts' ? (
+        <DraftWorkspace lang={lang} cases={cases} initialCaseId={selectedCaseId} />
+      ) : (
+        <>
 
       <InfoPanel
         tone="info"
@@ -632,9 +666,35 @@ export function ChecklistView({
           </div>
           <p className="text-xs font-medium tabular-nums text-[var(--haq-ink-muted)]">
             {isHi
-              ? `तैयार: ${readiness.readyCount} · अभी नहीं: ${readiness.unavailableCount} · लागू नहीं: ${readiness.naCount}`
-              : `Available: ${readiness.readyCount} · Unavailable: ${readiness.unavailableCount} · N/A: ${readiness.naCount}`}
+              ? `आवश्यक: ${readiness.requiredCount} · वैकल्पिक: ${readiness.optionalCount} · तैयार: ${readiness.readyCount} · बाकी (Missing): ${readiness.unavailableCount}`
+              : `Required: ${readiness.requiredCount} · Optional: ${readiness.optionalCount} · Ready: ${readiness.readyCount} · Missing: ${readiness.unavailableCount}`}
           </p>
+          <p className="text-xs text-[var(--haq-ink-muted)]">
+            {isHi
+              ? '"आवश्यक" का अर्थ नियम के अनुसार ज़रूरी दस्तावेज़ है; "तैयार है" केवल आपकी व्यक्तिगत स्थिति है (कोई फ़ाइल अपलोड या आधिकारिक सत्यापन नहीं होता)।'
+              : '"Document required" reflects rules guidance; marking "Available" is your personal tracking note only (no file upload or official verification).'}
+          </p>
+          <div className="flex flex-wrap gap-1.5 pt-1">
+            {(
+              [
+                { id: 'all', hi: 'सभी', en: `All (${items.length})` },
+                { id: 'required', hi: `आवश्यक (${readiness.requiredCount})`, en: `Required (${readiness.requiredCount})` },
+                { id: 'optional', hi: `वैकल्पिक (${readiness.optionalCount})`, en: `Optional (${readiness.optionalCount})` },
+                { id: 'missing', hi: `बाकी (${readiness.unavailableCount})`, en: `Missing (${readiness.unavailableCount})` },
+              ] as const
+            ).map((f) => (
+              <Button
+                key={f.id}
+                variant={reqFilter === f.id ? 'primary' : 'secondary'}
+                size="sm"
+                aria-pressed={reqFilter === f.id}
+                onClick={() => setReqFilter(f.id)}
+                className="min-h-[44px]"
+              >
+                {isHi ? f.hi : f.en}
+              </Button>
+            ))}
+          </div>
         </Card>
       ) : null}
 
@@ -681,7 +741,7 @@ export function ChecklistView({
             {isHi ? 'आवश्यक और सहायक दस्तावेज़' : 'Required & Helpful Documents'}
           </h2>
           <div className="space-y-3">
-            {items.map((item) => (
+            {filteredItems.map((item) => (
               <ChecklistRow
                 key={item.id}
                 id={item.id}
@@ -775,6 +835,8 @@ export function ChecklistView({
           </Button>
         </form>
       </Card>
+        </>
+      )}
     </div>
   );
 }

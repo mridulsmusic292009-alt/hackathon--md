@@ -409,3 +409,12 @@ export class CollectionStorage {
     };
   }
 }
+
+let defaultCollectionStorageInstance = null;
+
+export function getDefaultCollectionStorage() {
+  if (!defaultCollectionStorageInstance) {
+    defaultCollectionStorageInstance = new CollectionStorage();
+  }
+  return defaultCollectionStorageInstance;
+}

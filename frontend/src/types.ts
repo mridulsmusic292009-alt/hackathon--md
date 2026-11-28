@@ -212,6 +212,122 @@ export interface DiscoveredSource {
   summary: string;
 }
 
+export interface RelevanceInfo {
+  total_score: number;
+  keyword_score: number;
+  semantic_score: number;
+  authority_score: number;
+  jurisdiction_score: number;
+  freshness_score: number;
+  matched_terms: string[];
+}
+
+export interface StructuredEvidence {
+  evidence_id: string;
+  document_id: string;
+  source_id: string;
+  document_title: string;
+  issuing_authority: string;
+  original_url: string;
+  relevant_passage: string;
+  page_number: number | null;
+  section_or_heading: string | null;
+  publication_date: string | null;
+  effective_date: string | null;
+  retrieval_date: string;
+  jurisdiction: string;
+  verification_status: string;
+  document_version: string;
+  relevance_info: RelevanceInfo;
+  context_before?: string;
+  context_after?: string;
+  content_hash?: string;
+  sanitized?: boolean;
+  provider_id?: string;
+}
+
+export interface RetrievalPlan {
+  primary_query: string;
+  sub_queries: Array<{
+    query: string;
+    purpose: string;
+    required_subjects: string[];
+  }>;
+  metadata_filters: Record<string, unknown>;
+  multi_source_required: boolean;
+  requires_external_research: boolean;
+  external_research_reason: string | null;
+}
+
+export interface ContradictionItem {
+  type:
+    | 'conflicting_documents'
+    | 'superseded_document'
+    | 'potentially_outdated'
+    | 'effective_vs_publication_mismatch'
+    | 'draft_vs_final'
+    | 'jurisdiction_mismatch'
+    | 'historical_vs_current'
+    | string;
+  severity: 'info' | 'warning' | 'high' | string;
+  document_ids: string[];
+  description: string;
+  requires_human_review?: boolean;
+}
+
+export interface FreshnessWarning {
+  document_id: string;
+  status: string;
+  last_checked_at: string | null;
+  effective_date: string | null;
+  publication_date: string | null;
+  message: string;
+}
+
+export interface ContradictionReport {
+  has_contradictions: boolean;
+  has_outdated_documents: boolean;
+  contradictions: ContradictionItem[];
+  freshness_warnings: FreshnessWarning[];
+}
+
+export interface ExternalResearchReport {
+  provider_status:
+    | 'live_search_ok'
+    | 'live_search_disabled'
+    | 'provider_unavailable'
+    | 'provider_error'
+    | string;
+  used_live_search: boolean;
+  discovered_sources: Array<{
+    source_id: string;
+    title: string;
+    official_url: string;
+    issuing_authority: string;
+    jurisdiction?: string;
+    jurisdiction_code?: string;
+    publication_date?: string | null;
+    retrieval_date?: string;
+    verification_status: string;
+    summary?: string;
+  }>;
+  rejected_sources_count: number;
+  warnings: string[];
+  retrieved_at?: string;
+}
+
+export interface RetrievalSearchResponse {
+  query: string;
+  total: number;
+  page: number;
+  page_size: number;
+  total_pages: number;
+  cache_hit: boolean;
+  evidence: StructuredEvidence[];
+  contradiction_report?: ContradictionReport;
+  sanitization_warnings?: string[];
+}
+
 export interface ConflictWarning {
   id?: string;
   source_ids?: string[];
@@ -219,6 +335,169 @@ export interface ConflictWarning {
   summary_en?: string;
   summary_hi?: string;
   description?: string;
+}
+
+export type SourceBindingTier =
+  | 'binding_legislation_and_rules'
+  | 'government_notification'
+  | 'official_procedural_guidance'
+  | 'departmental_explanation'
+  | 'institutional_guidance'
+  | 'secondary_commentary';
+
+export type ReliabilityOutcome =
+  | 'supported_by_official_information'
+  | 'partially_verified'
+  | 'more_information_required'
+  | 'conflicting_information_found'
+  | 'no_sufficiently_reliable_source_found';
+
+export interface SituationAnalysis {
+  what_happened: string;
+  who_is_involved: string[];
+  citizen_goal: string;
+  applicable_jurisdiction: {
+    level: string;
+    state: string | null;
+    district: string | null;
+    verified: boolean;
+    jurisdiction_codes: string[];
+  };
+  responsible_authorities: string[];
+  missing_information: string[];
+  urgency: 'normal' | 'urgent' | 'immediate';
+  connected_issues: Array<{
+    id: string;
+    subject: string;
+    title: string;
+    relationship_note: string;
+  }>;
+  available_evidence: Array<{
+    document_id: string;
+    source_id: string;
+    title: string;
+    verification_status: string;
+  }>;
+  needs_verification: string[];
+  language: 'hi' | 'hinglish' | 'en';
+}
+
+export interface JurisdictionApplicability {
+  primary_jurisdiction_level: string;
+  state: string | null;
+  district: string | null;
+  jurisdiction_verified: boolean;
+  target_jurisdiction_codes: string[];
+  applicable_authority_tiers: string[];
+  document_applicability: Array<{
+    document_id: string;
+    source_id: string;
+    title: string;
+    jurisdiction_code: string;
+    applicability_status: string;
+    legally_applicable: boolean;
+    reason: string;
+  }>;
+  inapplicable_document_ids: string[];
+  material_missing_facts: string[];
+}
+
+export interface EvidenceReasoning {
+  claim_evidence_map: Array<{
+    claim_location: string;
+    claim_text: string;
+    supporting_source_ids: string[];
+    supporting_evidence_ids: string[];
+    binding_tier: SourceBindingTier;
+    effective_date: string | null;
+    document_version: string;
+    legally_applicable: boolean;
+  }>;
+  rejected_claims: Array<{
+    claim_location: string;
+    claim_text: string;
+    rejected_citations: Array<{ id: string; reason: string }>;
+  }>;
+  applicable_sources_summary: Array<{
+    source_id: string;
+    title: string;
+    binding_tier: SourceBindingTier;
+    effective_date: string | null;
+    document_version: string;
+    active_status: string;
+    verification_status: string;
+    legally_applicable: boolean;
+  }>;
+  superseded_or_outdated_warnings: ContradictionItem[];
+  conflicting_sources: ContradictionItem[];
+  missing_evidence_areas: string[];
+  has_unsupported_claims: boolean;
+}
+
+export interface DecisionPlan {
+  what_it_means: string;
+  verified_information_applicable: Array<{
+    source_id: string;
+    title: string;
+    binding_tier: SourceBindingTier;
+    effective_date: string | null;
+    document_version: string;
+  }>;
+  available_options: Array<{
+    title: string;
+    explanation: string;
+    supporting_source_ids: string[];
+  }>;
+  relevant_authorities: Array<{
+    name: string;
+    jurisdiction_code: string;
+    category: string;
+    access: string;
+    official_url: string | null;
+  }>;
+  ordered_next_steps: Array<{
+    step: number;
+    title: string;
+    action: string;
+    authority_or_portal: string;
+    if_blocked: string;
+    supporting_source_ids: string[];
+  }>;
+  required_documents_and_info: Array<{
+    label: string;
+    requirement_level: string;
+    where_to_get: string;
+  }>;
+  human_assistance: {
+    recommended: boolean;
+    urgency: string;
+    reason: string;
+    verified_channels: string[];
+  };
+  remaining_uncertainties: string[];
+}
+
+export interface ClarificationPlanQuestion {
+  id: string;
+  question: string;
+  why_needed: string;
+  material_impact: string;
+  quick_options: string[];
+  requests_sensitive_credentials: boolean;
+}
+
+export interface ClarificationPlan {
+  needs_clarification: boolean;
+  can_proceed_with_partial_info: boolean;
+  questions: ClarificationPlanQuestion[];
+}
+
+export interface ReliabilityAssessment {
+  outcome: ReliabilityOutcome;
+  label: string;
+  explanation: string;
+  factors: Record<string, string>;
+  contains_percentage_scores: boolean;
 }
 
 export interface JurisdictionRegistryItem {
@@ -339,6 +618,11 @@ export interface GuidanceResponse {
   query_understanding?: QueryUnderstanding;
   orchestration_decision?: OrchestrationDecision;
   evidence_references?: EvidenceReference[];
+  structured_evidence?: StructuredEvidence[];
+  retrieval_plan?: RetrievalPlan;
+  contradiction_report?: ContradictionReport;
+  external_research_report?: ExternalResearchReport;
+  sanitization_warnings?: string[];
   retrieved_passages?: RetrievedPassage[];
   superseded_notices?: SupersededNotice[];
   discovered_sources?: DiscoveredSource[];
@@ -351,6 +635,12 @@ export interface GuidanceResponse {
     local_governance_tier?: string | null;
     discovery_status?: string;
   };
+  situation_analysis?: SituationAnalysis;
+  jurisdiction_applicability?: JurisdictionApplicability;
+  evidence_reasoning?: EvidenceReasoning;
+  decision_plan?: DecisionPlan;
+  clarification_plan?: ClarificationPlan;
+  reliability_assessment?: ReliabilityAssessment;
 }
 
 export type GuideApiResponse = EmergencyResponse | ClarificationResponse | GuidanceResponse;
@@ -443,6 +733,13 @@ export interface CaseChecklistStateItem {
   obtained_from?: string;
 }
 
+export type ReminderKind =
+  | 'citizen_follow_up'
+  | 'verified_official_deadline'
+  | 'document_preparation'
+  | 'pending_action'
+  | 'authority_follow_up';
+
 export interface CaseReminder {
   id: string;
   case_id: string;
@@ -450,10 +747,15 @@ export interface CaseReminder {
   due_date: string;
   note?: string;
   completed: boolean;
+  reminder_type?: ReminderKind;
+  is_official_deadline?: boolean;
+  source_id?: string | null;
+  server_reminder_id?: string;
 }
 
 export interface CitizenCase {
   id: string;
+  server_case_id?: string;
   title: string;
   summary: string;
   domains: string[];
@@ -471,4 +773,94 @@ export interface CitizenCase {
   timeline: TimelineEntry[];
   checklist: CaseChecklistStateItem[];
   reminders: CaseReminder[];
+  user_notes?: string[];
+}
+
+export type SchemeEligibilityStatus =
+  | 'potentially_eligible'
+  | 'additional_information_required'
+  | 'not_enough_evidence_to_determine'
+  | 'apparently_not_eligible';
+
+export interface SchemeItem {
+  scheme_id: string;
+  official_scheme_name: string;
+  issuing_department: string;
+  jurisdiction: string;
+  eligibility_criteria: string;
+  required_documents: string[];
+  application_process: string;
+  benefits: string;
+  important_dates: string;
+  official_application_url: string;
+  source_id: string;
+  verification_status: string;
+  eligibility_assessment: {
+    status: SchemeEligibilityStatus;
+    reason: string;
+    missing_criteria: string[];
+    guarantees_approval: boolean;
+  };
+}
+
+export interface SchemeAssistResponse {
+  total: number;
+  schemes: SchemeItem[];
+  overall_outcome: SchemeEligibilityStatus;
+  guarantees_approval?: boolean;
+  notice?: string;
+}
+
+export interface ActionCentreAuthority {
+  id: string;
+  name: string;
+  description: string;
+  category: string;
+  institution_group: string;
+  level: string;
+  jurisdiction_code: string;
+  service_scope: string;
+  phone_number: string | null;
+  operating_hours: string | null;
+  address_or_access: string;
+  official_source_url: string;
+  source_name?: string;
+  last_verified_at: string;
+  verification_status: string;
+}
+
+export interface ActionCentreAuthoritiesResponse {
+  jurisdiction_verified: boolean;
+  coverage_note: string;
+  total: number;
+  authorities: ActionCentreAuthority[];
+}
+
+export interface PreparedDraftResponse extends DraftResponse {
+  requested_draft_type?: string;
+  resolved_draft_type?: string;
+  submitted_externally?: boolean;
+  is_legal_advice?: boolean;
+  editable_placeholders?: string[];
+  missing_details?: string[];
+  sources?: Array<{
+    id: string;
+    title: string;
+    official_url: string;
+    issuing_authority: string;
+  }>;
+  disclaimer?: string;
+}
+
+export interface SavedCitizenDraft {
+  id: string;
+  case_id?: string | null;
+  draft_type: string;
+  title: string;
+  content: string;
+  language: UILanguage;
+  official_portal_url: string;
+  submission_instructions: string;
+  source_ids: string[];
+  updated_at: string;
 }

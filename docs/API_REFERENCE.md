@@ -101,3 +101,26 @@ All endpoints require `Authorization: Bearer <HAQ_ADMIN_TOKEN>` or `x-admin-toke
 - `POST /api/v1/admin/collection/jobs/:jobId/retry` — Retry a recorded ingestion job (`200`, `422`, or `404`).
 - `GET /api/v1/admin/collection/jobs` — Return ingestion job history.
 - `GET /api/v1/admin/collection/coverage` — Return source/document/version/job/jurisdiction coverage metrics.
+
+### Part 3A — Advanced Retrieval & Research Endpoints (`/api/v1/retrieval/*`)
+
+- `POST /api/v1/retrieval/search` — Hybrid semantic + exact keyword search with metadata filtering (`jurisdiction_codes`, `state`, `district`, `government_level`, `issuing_authority`, `department`, `doc_type`, `publication_date_from/to`, `effective_date_from/to`, `active_status`, `include_historical`, `include_unverified`, `authority_class`, `strict_jurisdiction`), LRU/TTL cache, pagination (`page`, `page_size`), 16-field `evidence[]`, `validation`, `contradiction_report`, and `sanitization_warnings`.
+- `POST /api/v1/retrieval/research` — Planned multi-source sub-query decomposition (`retrieval_plan`) + hybrid passage retrieval + optional external research (`allow_external: true`) with explicit `provider_status` (`live_search_ok`, `live_search_disabled`, `provider_unavailable`, `provider_error`).
+- `GET /api/v1/retrieval/evaluate` — Executes the deterministic 12-query `RetrievalEvaluator` suite and returns `recall_at_k`, `precision_at_k`, `mrr`, `jurisdiction_accuracy`, `mean_authority_score`, `mean_freshness_score`, `citation_correctness`, `unsupported_claim_rate`, `retrieval_failure_rate`, and per-case results.
+
+### Part 4A — Reliable Answer & Decision Engine Endpoints (`/api/v1/decision/*` & enriched `/api/v1/guide`)
+
+- `POST /api/v1/decision/analyze` — Accepts the same validated payload as `POST /api/v1/guide` and runs the full Part 1–4 pipeline (PII redaction, deterministic safety router, situation analysis, 9-tier jurisdiction applicability evaluation, 6-tier evidence-to-claim reasoning, 8-part generic decision plan, credential-safe clarification engine, 5-outcome qualitative reliability assessment without `%` scores, and post-LLM safety/role guard).
+- `POST /api/v1/guide` now optionally attaches `situation_analysis`, `jurisdiction_applicability`, `evidence_reasoning`, `decision_plan`, `clarification_plan`, and `reliability_assessment` alongside all backward-compatible fields.
+
+### Part 5A — Citizen Action Centre Endpoints (`/api/v1/action-centre/*`)
+
+- **Public / Stateless Helpers:**
+  - `POST /api/v1/action-centre/schemes/assist` — Scheme discovery & conservative eligibility assessment (`potentially_eligible`, `additional_information_required`, `not_enough_evidence_to_determine`, `apparently_not_eligible`; `guarantees_approval: false`).
+  - `GET /api/v1/action-centre/authorities` — Categorized verified Central & UP authority discovery (optional `?state=`, `?q=`, `?category=`, `?domain=`, `?level=`, `?language=`).
+  - `POST /api/v1/action-centre/drafts/prepare` — Editable placeholder-marked draft preparation (`is_draft_only: true`, `submitted_externally: false`, `is_legal_advice: false`, resolved `sources[]`), optionally linking a draft reference to an owned case.
+- **Owner-Isolated Private Endpoints (requires `x-citizen-token` or `Bearer` token >= 16 chars):**
+  - `GET/POST /api/v1/action-centre/cases`, `GET/PATCH/DELETE /api/v1/action-centre/cases/:caseId`
+  - `POST /api/v1/action-centre/cases/:caseId/action-plan`, `PATCH /api/v1/action-centre/cases/:caseId/action-plan/:stepId`
+  - `POST /api/v1/action-centre/cases/:caseId/documents`, `PATCH /api/v1/action-centre/cases/:caseId/documents/:docId`, `GET /api/v1/action-centre/cases/:caseId/documents/missing`
+  - `POST/GET /api/v1/action-centre/cases/:caseId/reminders`, `DELETE /api/v1/action-centre/cases/:caseId/reminders/:reminderId` (official deadlines require `source_id`).

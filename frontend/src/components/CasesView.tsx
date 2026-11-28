@@ -8,17 +8,28 @@ import {
   CheckCircle2,
   Clock,
   Edit3,
+  ExternalLink,
+  FileText,
   FolderOpen,
+  Lock,
   Plus,
   RotateCcw,
   Search,
   ShieldAlert,
+  StickyNote,
   Trash2,
 } from 'lucide-react';
+import {
+  syncCreateServerCase,
+  syncCreateServerReminder,
+  syncDeleteServerCase,
+  syncUpdateServerCase,
+} from '../api/client';
 import type {
   CaseReminder,
   CaseStatus,
   CitizenCase,
+  ReminderKind,
   TimelineEntry,
   TimelineProvenance,
   UILanguage,
@@ -26,13 +37,17 @@ import type {
 import {
   addReminder,
   addTimelineStep,
+  attachServerCaseId,
   createBlankCase,
   deleteCase,
   deleteReminder,
   deleteTimelineStep,
   getDueRemindersSummary,
+  getOrCreateCitizenToken,
+  listSavedDrafts,
   todayIsoDate,
   updateCaseDetails,
+  updateCaseNotes,
   updateCaseStatus,
   updateReminder,
   updateTimelineStep,
@@ -65,6 +80,7 @@ interface Props {
   onCasesChange: (next: CitizenCase[]) => void;
   onDeleteAllLocalData: () => void;
   onOpenChecklistForCase: (caseId: string) => void;
+  onOpenDraftWorkspaceForCase?: (caseId: string) => void;
   onResumeOnHome: (c: CitizenCase) => void;
 }
 
@@ -96,6 +112,7 @@ const PROVENANCE_LABEL: Record<TimelineProvenance, { hi: string; en: string }> =
 
 type PendingConfirm =
   | { type: 'case'; caseId: string; title: string }
+  | { type: 'close_case'; caseId: string; title: string }
   | { type: 'step'; caseId: string; entryId: string; title: string }
   | { type: 'reminder'; caseId: string; reminderId: string; title: string }
   | { type: 'wipe' }
@@ -107,6 +124,7 @@ export function CasesView({
   onCasesChange,
   onDeleteAllLocalData,
   onOpenChecklistForCase,
+  onOpenDraftWorkspaceForCase,
   onResumeOnHome,
 }: Props) {
   const isHi = lang === 'hi';
@@ -138,11 +156,17 @@ export function CasesView({
   const [editingEntryId, setEditingEntryId] = useState<string | null>(null);
   const [stepTitleError, setStepTitleError] = useState<string | undefined>(undefined);
 
-  // Add reminder state
+  // Add / edit reminder state
   const [remTitle, setRemTitle] = useState('');
   const [remDate, setRemDate] = useState(todayIsoDate());
   const [remNote, setRemNote] = useState('');
-  const [remErrors, setRemErrors] = useState<{ title?: string; date?: string }>({});
+  const [remType, setRemType] = useState<ReminderKind>('citizen_follow_up');
+  const [remSourceId, setRemSourceId] = useState('');
+  const [editingReminderId, setEditingReminderId] = useState<string | null>(null);
+  const [remErrors, setRemErrors] = useState<{ title?: string; date?: string; source?: string }>({});
+
+  // Personal notes state
+  const [newNoteText, setNewNoteText] = useState('');
 
   // Feedback & confirmation dialog state
   const [notifStatus, setNotifStatus] = useState<string | null>(null);
@@ -249,6 +273,16 @@ export function CasesView({
         ? `नया मामला "${trimmedTitle}" आपके ब्राउज़र में सहेजा गया।`
         : `Saved new case "${trimmedTitle}" locally in this browser.`
     );
+
+    const token = getOrCreateCitizenToken();
+    syncCreateServerCase(
+      { title: trimmedTitle, problem_summary: trimmedSummary },
+      token
+    ).then((serverCaseId) => {
+      if (serverCaseId) {
+        onCasesChange(attachServerCaseId(created.id, serverCaseId));
+      }
+    });
   }
 
   function startEditCaseDetails(c: CitizenCase) {
@@ -348,19 +382,62 @@ export function CasesView({
     setStepTitleError(undefined);
   }
 
+  function resetReminderForm() {
+    setEditingReminderId(null);
+    setRemTitle('');
+    setRemDate(todayIsoDate());
+    setRemNote('');
+    setRemType('citizen_follow_up');
+    setRemSourceId('');
+    setRemErrors({});
+  }
+
+  function startEditReminder(r: CaseReminder) {
+    setEditingReminderId(r.id);
+    setRemTitle(r.title);
+    setRemDate(r.due_date);
+    setRemNote(r.note || '');
+    setRemType(r.reminder_type || 'citizen_follow_up');
+    setRemSourceId(r.source_id || '');
+    setRemErrors({});
+  }
+
   function handleAddReminder(e: React.FormEvent) {
     e.preventDefault();
     if (!activeCase) return;
     const trimmedTitle = remTitle.trim();
-    const nextErrors: { title?: string; date?: string } = {};
+    const isOfficial = remType === 'verified_official_deadline';
+    const nextErrors: { title?: string; date?: string; source?: string } = {};
     if (!trimmedTitle) {
       nextErrors.title = isHi ? 'कृपया रिमाइंडर शीर्षक लिखें।' : 'Please enter a reminder title.';
     }
     if (!remDate) {
       nextErrors.date = isHi ? 'कृपया तारीख चुनें।' : 'Please select a due date.';
     }
-    if (nextErrors.title || nextErrors.date) {
+    if (isOfficial && !remSourceId.trim()) {
+      nextErrors.source = isHi
+        ? 'आधिकारिक समय-सीमा के लिए सत्यापित स्रोत ID लिखें।'
+        : 'Official deadlines require a verified Source ID.';
+    }
+    if (nextErrors.title || nextErrors.date || nextErrors.source) {
       setRemErrors(nextErrors);
+      return;
+    }
+
+    if (editingReminderId) {
+      const next = updateReminder(activeCase.id, editingReminderId, {
+        title: trimmedTitle,
+        due_date: remDate,
+        note: remNote.trim() || undefined,
+        reminder_type: remType,
+        is_official_deadline: isOfficial,
+        source_id: isOfficial ? remSourceId.trim() : null,
+      });
+      onCasesChange(next);
+      resetReminderForm();
+      setFeedbackMessage(
+        isHi ? 'रिमाइंडर अपडेट किया गया।' : 'Reminder updated.'
+      );
       return;
     }
 
@@ -369,11 +446,25 @@ export function CasesView({
       due_date: remDate,
       note: remNote.trim() || undefined,
       completed: false,
+      reminder_type: remType,
+      is_official_deadline: isOfficial,
+      source_id: isOfficial ? remSourceId.trim() : null,
     });
     onCasesChange(next);
-    setRemTitle('');
-    setRemNote('');
-    setRemErrors({});
+    if (activeCase.server_case_id) {
+      syncCreateServerReminder(
+        activeCase.server_case_id,
+        {
+          title: trimmedTitle,
+          due_date: remDate,
+          reminder_type: remType,
+          source_id: isOfficial ? remSourceId.trim() : null,
+          notes: remNote.trim(),
+        },
+        getOrCreateCitizenToken()
+      );
+    }
+    resetReminderForm();
     setFeedbackMessage(
       isHi ? 'फॉलो-अप रिमाइंडर जोड़ा गया।' : 'Follow-up reminder added.'
     );
@@ -440,7 +531,26 @@ export function CasesView({
       );
       return;
     }
+    if (pendingConfirm.type === 'close_case') {
+      const target = cases.find((c) => c.id === pendingConfirm.caseId);
+      const next = updateCaseStatus(pendingConfirm.caseId, 'resolved');
+      onCasesChange(next);
+      if (target?.server_case_id) {
+        syncUpdateServerCase(target.server_case_id, { status: 'closed_by_citizen' }, getOrCreateCitizenToken());
+      }
+      setPendingConfirm(null);
+      setFeedbackMessage(
+        isHi
+          ? `मामला "${pendingConfirm.title}" बंद कर दिया गया। आप आवश्यकता पड़ने पर इसे फिर से खोल सकते हैं।`
+          : `Closed case "${pendingConfirm.title}". You can reopen it anytime.`
+      );
+      return;
+    }
     if (pendingConfirm.type === 'case') {
+      const target = cases.find((c) => c.id === pendingConfirm.caseId);
+      if (target?.server_case_id) {
+        syncDeleteServerCase(target.server_case_id, getOrCreateCitizenToken());
+      }
       const next = deleteCase(pendingConfirm.caseId);
       onCasesChange(next);
       setSelectedId(next[0]?.id || null);
@@ -483,6 +593,16 @@ export function CasesView({
   const nextActionStep = activeCase
     ? activeCase.timeline.find((t) => !t.completed) || null
     : null;
+  const completedActionsCount = activeCase
+    ? activeCase.timeline.filter((t) => t.completed).length
+    : 0;
+  const pendingActionsCount = activeCase
+    ? activeCase.timeline.length - completedActionsCount
+    : 0;
+  const relatedDrafts = activeCase
+    ? listSavedDrafts().filter((d) => d.case_id === activeCase.id)
+    : [];
+  const caseSources = activeCase?.guidance_snapshot?.sources ?? [];
   const upcomingReminders = activeCase
     ? (activeCase.reminders || [])
         .filter((r) => !r.completed)
@@ -500,6 +620,15 @@ export function CasesView({
           ? 'यह आपके इस ब्राउज़र से सभी मामले, टाइमलाइन प्रविष्टियाँ, चेकलिस्ट और रिमाइंडर स्थायी रूप से हटा देगा। इसे वापस नहीं लाया जा सकता।'
           : 'This will permanently erase all saved cases, timeline steps, checklists, and reminders from this browser. This cannot be undone.',
         confirmLabel: isHi ? 'हाँ, सब हटाएं' : 'Confirm Delete',
+      };
+    }
+    if (pendingConfirm.type === 'close_case') {
+      return {
+        title: isHi ? 'यह मामला बंद करें?' : 'Close This Case?',
+        description: isHi
+          ? `क्या आप "${pendingConfirm.title}" को सुलझा/बंद चिह्नित करना चाहते हैं? आप बाद में कभी भी इसे फिर से खोल सकते हैं।`
+          : `Mark "${pendingConfirm.title}" as closed/resolved? You can reopen it anytime later.`,
+        confirmLabel: isHi ? 'मामला बंद करें' : 'Close Case',
       };
     }
     if (pendingConfirm.type === 'case') {
@@ -1033,8 +1162,8 @@ export function CasesView({
                       </div>
                     </div>
 
-                    {/* Next Action & Upcoming Follow-Up Strip */}
-                    <dl className="grid gap-2.5 rounded-[var(--haq-radius-md)] border border-[var(--haq-border)] bg-[var(--haq-surface-muted)] p-3 sm:grid-cols-2">
+                    {/* Next Action, Progress & Upcoming Follow-Up Strip */}
+                    <dl className="grid gap-2.5 rounded-[var(--haq-radius-md)] border border-[var(--haq-border)] bg-[var(--haq-surface-muted)] p-3 sm:grid-cols-3">
                       <div className="min-w-0 space-y-0.5">
                         <dt className="text-xs font-bold text-[var(--haq-ink-subtle)]">
                           {isHi ? 'अगला कदम' : 'Next Action'}
@@ -1045,6 +1174,16 @@ export function CasesView({
                             : isHi
                               ? 'सभी दर्ज चरण पूरे — नया चरण जोड़ें या स्थिति अपडेट करें।'
                               : 'All recorded steps completed — add a next step or update status.'}
+                        </dd>
+                      </div>
+                      <div className="min-w-0 space-y-0.5">
+                        <dt className="text-xs font-bold text-[var(--haq-ink-subtle)]">
+                          {isHi ? 'आपकी वास्तविक प्रगति' : 'Action Progress'}
+                        </dt>
+                        <dd className="break-words text-sm font-semibold tabular-nums text-[var(--haq-ink)]">
+                          {isHi
+                            ? `${completedActionsCount} पूर्ण · ${pendingActionsCount} बाकी (आपके द्वारा चिह्नित)`
+                            : `${completedActionsCount} completed · ${pendingActionsCount} pending`}
                         </dd>
                       </div>
                       <div className="min-w-0 space-y-0.5">
@@ -1063,7 +1202,7 @@ export function CasesView({
                   </>
                 )}
 
-                {/* Status Control + Archive / Delete */}
+                {/* Status Control + Close/Reopen + Archive / Delete */}
                 <div className="flex flex-wrap items-end justify-between gap-3 border-t border-[var(--haq-border)] pt-3">
                   <div className="min-w-[200px] flex-1 sm:max-w-xs">
                     <FormField
@@ -1074,11 +1213,10 @@ export function CasesView({
                         <Select
                           {...a11yProps}
                           value={activeCase.status}
-                          onChange={(e) =>
-                            onCasesChange(
-                              updateCaseStatus(activeCase.id, e.target.value as CaseStatus)
-                            )
-                          }
+                          onChange={(e) => {
+                            const nextStatus = e.target.value as CaseStatus;
+                            onCasesChange(updateCaseStatus(activeCase.id, nextStatus));
+                          }}
                         >
                           {CASE_STATUS_ORDER.map((st) => (
                             <option key={st} value={st}>
@@ -1091,6 +1229,38 @@ export function CasesView({
                   </div>
 
                   <div className="flex flex-wrap gap-2">
+                    {activeCase.status === 'resolved' || activeCase.status === 'archived' ? (
+                      <Button
+                        variant="safe"
+                        size="sm"
+                        className="min-w-[44px]"
+                        leftIcon={<RotateCcw className="h-4 w-4" strokeWidth={1.85} />}
+                        onClick={() => {
+                          onCasesChange(updateCaseStatus(activeCase.id, 'action_required'));
+                          setFeedbackMessage(
+                            isHi ? 'मामला फिर से सक्रिय किया गया।' : 'Case reopened for follow-up.'
+                          );
+                        }}
+                      >
+                        {isHi ? 'मामला फिर से खोलें' : 'Reopen Case'}
+                      </Button>
+                    ) : (
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        className="min-w-[44px]"
+                        leftIcon={<Lock className="h-4 w-4" strokeWidth={1.85} />}
+                        onClick={() =>
+                          setPendingConfirm({
+                            type: 'close_case',
+                            caseId: activeCase.id,
+                            title: getCaseTitle(activeCase),
+                          })
+                        }
+                      >
+                        {isHi ? 'मामला बंद करें' : 'Close Case'}
+                      </Button>
+                    )}
                     <Button
                       variant="secondary"
                       size="sm"
@@ -1128,6 +1298,129 @@ export function CasesView({
                     >
                       {isHi ? 'हटाएं' : 'Delete'}
                     </Button>
+                  </div>
+                </div>
+
+                {/* User Notes, Related Drafts & Official Sources */}
+                <div className="grid gap-3 border-t border-[var(--haq-border)] pt-3 sm:grid-cols-2">
+                  {/* Personal Case Notes */}
+                  <div className="space-y-2 rounded-[var(--haq-radius-md)] border border-[var(--haq-border)] bg-[var(--haq-surface-muted)] p-3">
+                    <h3 className="flex items-center gap-1.5 text-sm font-bold text-[var(--haq-ink)]">
+                      <StickyNote className="h-4 w-4 shrink-0 text-[var(--haq-accent)]" aria-hidden="true" />
+                      <span>{isHi ? 'व्यक्तिगत मामला नोट्स' : 'Your Case Notes'}</span>
+                    </h3>
+                    {(activeCase.user_notes ?? []).length === 0 ? (
+                      <p className="text-xs text-[var(--haq-ink-muted)]">
+                        {isHi ? 'अभी कोई नोट नहीं जोड़ा गया।' : 'No personal notes recorded yet.'}
+                      </p>
+                    ) : (
+                      <ul className="space-y-1.5 text-xs text-[var(--haq-ink)]">
+                        {(activeCase.user_notes ?? []).map((note, idx) => (
+                          <li key={idx} className="flex items-start justify-between gap-2 rounded bg-[var(--haq-surface)] px-2 py-1.5">
+                            <span className="break-words">{note}</span>
+                            <button
+                              type="button"
+                              aria-label={isHi ? 'नोट हटाएं' : 'Remove note'}
+                              onClick={() => {
+                                const nextNotes = (activeCase.user_notes ?? []).filter((_, i) => i !== idx);
+                                onCasesChange(updateCaseNotes(activeCase.id, nextNotes));
+                              }}
+                              className="inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded text-base font-bold text-[var(--haq-danger)] hover:bg-[var(--haq-danger-surface)]"
+                            >
+                              ×
+                            </button>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                    <div className="flex gap-1.5">
+                      <Input
+                        type="text"
+                        maxLength={400}
+                        aria-label={isHi ? 'नया मामला नोट लिखें' : 'Add personal case note'}
+                        value={newNoteText}
+                        onChange={(e) => setNewNoteText(e.target.value)}
+                        placeholder={isHi ? 'नोट जोड़ें (आधार/PIN न लिखें)' : 'Add note (no Aadhaar/OTP)'}
+                      />
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        size="sm"
+                        onClick={() => {
+                          const t = newNoteText.trim();
+                          if (!t) return;
+                          onCasesChange(updateCaseNotes(activeCase.id, [...(activeCase.user_notes ?? []), t]));
+                          setNewNoteText('');
+                        }}
+                        className="min-h-[44px] shrink-0"
+                      >
+                        {isHi ? 'जोड़ें' : 'Add'}
+                      </Button>
+                    </div>
+                  </div>
+
+                  {/* Related Drafts & Official Sources */}
+                  <div className="space-y-2 rounded-[var(--haq-radius-md)] border border-[var(--haq-border)] bg-[var(--haq-surface-muted)] p-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <h3 className="flex items-center gap-1.5 text-sm font-bold text-[var(--haq-ink)]">
+                        <FileText className="h-4 w-4 shrink-0 text-[var(--haq-accent)]" aria-hidden="true" />
+                        <span>
+                          {isHi ? `जुड़े ड्राफ्ट (${relatedDrafts.length})` : `Related Drafts (${relatedDrafts.length})`}
+                        </span>
+                      </h3>
+                      {onOpenDraftWorkspaceForCase && (
+                        <Button
+                          variant="secondary"
+                          size="sm"
+                          onClick={() => onOpenDraftWorkspaceForCase(activeCase.id)}
+                          className="min-h-[44px]"
+                        >
+                          {isHi ? 'ड्राफ्ट कार्यक्षेत्र खोलें' : 'Open Draft Workspace'}
+                        </Button>
+                      )}
+                    </div>
+                    {relatedDrafts.length === 0 ? (
+                      <p className="text-xs text-[var(--haq-ink-muted)]">
+                        {isHi
+                          ? 'ड्राफ्ट तैयार करके सहेजने पर वे यहाँ दिखेंगे।'
+                          : 'Saved drafts linked to this case appear here.'}
+                      </p>
+                    ) : (
+                      <ul className="space-y-1 text-xs">
+                        {relatedDrafts.map((d) => (
+                          <li key={d.id} className="font-semibold text-[var(--haq-ink)]">
+                            {d.title} ({d.updated_at.slice(0, 10)})
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+
+                    {caseSources.length > 0 && (
+                      <div className="border-t border-[var(--haq-border)] pt-2">
+                        <p className="mb-1 text-xs font-bold text-[var(--haq-ink-muted)]">
+                          {isHi ? 'संबंधित आधिकारिक स्रोत' : 'Relevant Official Sources'}
+                        </p>
+                        <ul className="space-y-1 text-xs">
+                          {caseSources.slice(0, 4).map((s) => (
+                            <li key={s.id}>
+                              {/^https?:\/\//i.test(s.official_url || '') ? (
+                                <a
+                                  href={s.official_url}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="inline-flex items-center gap-1 font-semibold text-[var(--haq-info)] hover:underline"
+                                >
+                                  <span>{s.title}</span>
+                                  <ExternalLink className="h-3 w-3 shrink-0" />
+                                </a>
+                              ) : (
+                                <span>{s.title}</span>
+                              )}
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    )}
                   </div>
                 </div>
               </Card>
@@ -1408,6 +1701,12 @@ export function CasesView({
                   </Button>
                 </div>
 
+                <p className="text-xs leading-relaxed text-[var(--haq-ink-muted)]">
+                  {isHi
+                    ? 'ये केवल इन-ऐप ब्राउज़र रिमाइंडर हैं — हक़ बंद ब्राउज़र पर SMS, ईमेल या पुश संदेश नहीं भेजता।'
+                    : 'In-app browser reminders only — Haq does not claim SMS, email, or background delivery when the browser is closed.'}
+                </p>
+
                 {(activeCase.reminders || []).length === 0 ? (
                   <p className="text-sm text-[var(--haq-ink-muted)]">
                     {isHi
@@ -1498,28 +1797,50 @@ export function CasesView({
                                   icon={badgeProps.icon}
                                   label={badgeProps.label}
                                 />
+                                <StatusBadge
+                                  size="sm"
+                                  tone={r.is_official_deadline ? 'warn' : 'neutral'}
+                                  label={
+                                    r.is_official_deadline
+                                      ? isHi
+                                        ? 'आधिकारिक समय-सीमा'
+                                        : 'Official deadline'
+                                      : isHi
+                                        ? 'नागरिक द्वारा चयनित'
+                                        : 'User-selected'
+                                  }
+                                />
                               </span>
                               <span className="block text-xs font-medium tabular-nums text-[var(--haq-ink-muted)]">
                                 {r.due_date}
+                                {r.source_id ? ` · ${r.source_id}` : ''}
                                 {r.note ? ` · ${r.note}` : ''}
                               </span>
                             </span>
                           </button>
 
-                          <IconButton
-                            variant="secondary"
-                            className="text-[var(--haq-danger)]"
-                            ariaLabel={isHi ? 'रिमाइंडर हटाएं' : 'Delete reminder'}
-                            icon={<Trash2 className="h-4 w-4" strokeWidth={1.85} />}
-                            onClick={() =>
-                              setPendingConfirm({
-                                type: 'reminder',
-                                caseId: activeCase.id,
-                                reminderId: r.id,
-                                title: r.title,
-                              })
-                            }
-                          />
+                          <div className="flex shrink-0 items-center gap-1">
+                            <IconButton
+                              variant="secondary"
+                              ariaLabel={isHi ? 'रिमाइंडर संपादित करें' : 'Edit reminder'}
+                              icon={<Edit3 className="h-4 w-4" strokeWidth={1.85} />}
+                              onClick={() => startEditReminder(r)}
+                            />
+                            <IconButton
+                              variant="secondary"
+                              className="text-[var(--haq-danger)]"
+                              ariaLabel={isHi ? 'रिमाइंडर हटाएं' : 'Delete reminder'}
+                              icon={<Trash2 className="h-4 w-4" strokeWidth={1.85} />}
+                              onClick={() =>
+                                setPendingConfirm({
+                                  type: 'reminder',
+                                  caseId: activeCase.id,
+                                  reminderId: r.id,
+                                  title: r.title,
+                                })
+                              }
+                            />
+                          </div>
                         </div>
                       );
                     })}
@@ -1531,6 +1852,35 @@ export function CasesView({
                   noValidate
                   className="grid gap-3 border-t border-[var(--haq-border)] pt-4 sm:grid-cols-3"
                 >
+                  <FormField
+                    id="haq-reminder-type"
+                    label={isHi ? 'रिमाइंडर प्रकार' : 'Reminder type'}
+                  >
+                    {(a11yProps) => (
+                      <Select
+                        {...a11yProps}
+                        value={remType}
+                        onChange={(e) => setRemType(e.target.value as ReminderKind)}
+                      >
+                        <option value="citizen_follow_up">
+                          {isHi ? 'व्यक्तिगत फॉलो-अप (User-selected)' : 'User-selected follow-up'}
+                        </option>
+                        <option value="document_preparation">
+                          {isHi ? 'दस्तावेज़ तैयारी' : 'Document preparation'}
+                        </option>
+                        <option value="pending_action">
+                          {isHi ? 'लंबित कार्रवाई' : 'Pending action'}
+                        </option>
+                        <option value="authority_follow_up">
+                          {isHi ? 'कार्यालय / पोर्टल जांच' : 'Authority follow-up'}
+                        </option>
+                        <option value="verified_official_deadline">
+                          {isHi ? 'सत्यापित आधिकारिक समय-सीमा' : 'Verified official deadline'}
+                        </option>
+                      </Select>
+                    )}
+                  </FormField>
+
                   <div className="sm:col-span-2">
                     <FormField
                       id="haq-reminder-title"
@@ -1584,7 +1934,33 @@ export function CasesView({
                     )}
                   </FormField>
 
-                  <div className="sm:col-span-2">
+                  {remType === 'verified_official_deadline' && (
+                    <FormField
+                      id="haq-reminder-source-id"
+                      label={isHi ? 'आधिकारिक स्रोत ID' : 'Verified Source ID'}
+                      required
+                      requiredText={isHi ? 'आवश्यक' : 'Required'}
+                      error={remErrors.source}
+                    >
+                      {(a11yProps) => (
+                        <Input
+                          {...a11yProps}
+                          type="text"
+                          value={remSourceId}
+                          hasError={Boolean(remErrors.source)}
+                          onChange={(e) => {
+                            setRemSourceId(e.target.value);
+                            if (remErrors.source) {
+                              setRemErrors((prev) => ({ ...prev, source: undefined }));
+                            }
+                          }}
+                          placeholder="e.g., SRC-CENTRAL-RTI-2005"
+                        />
+                      )}
+                    </FormField>
+                  )}
+
+                  <div className={remType === 'verified_official_deadline' ? '' : 'sm:col-span-2'}>
                     <FormField
                       id="haq-reminder-note"
                       label={isHi ? 'नोट' : 'Note'}
@@ -1602,10 +1978,26 @@ export function CasesView({
                     </FormField>
                   </div>
 
-                  <div className="flex items-end">
-                    <Button type="submit" variant="primary" fullWidth className="min-w-[44px]">
-                      {isHi ? 'रिमाइंडर जोड़ें' : 'Add Reminder'}
+                  <div className="flex items-end gap-2 sm:col-span-3">
+                    <Button type="submit" variant="primary" className="min-w-[44px]">
+                      {editingReminderId
+                        ? isHi
+                          ? 'रिमाइंडर अपडेट करें'
+                          : 'Update Reminder'
+                        : isHi
+                          ? 'रिमाइंडर जोड़ें'
+                          : 'Add Reminder'}
                     </Button>
+                    {editingReminderId && (
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        onClick={resetReminderForm}
+                        className="min-w-[44px]"
+                      >
+                        {isHi ? 'रद्द करें' : 'Cancel'}
+                      </Button>
+                    )}
                   </div>
                 </form>
               </Card>

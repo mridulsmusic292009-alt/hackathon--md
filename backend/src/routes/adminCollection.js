@@ -1,11 +1,11 @@
 import express from 'express';
 import { requireAdminAuth, validateSafeSourceUrl } from '../collection/security.js';
 import { CollectionSourceSchema, classifyJurisdictionFromSource } from '../collection/sourceRegistry.js';
-import { CollectionStorage } from '../collection/storage.js';
+import { CollectionStorage, getDefaultCollectionStorage } from '../collection/storage.js';
 import { SourceMonitor } from '../collection/pipeline.js';
 
 export function createAdminCollectionRouter({
-  storage = new CollectionStorage(),
+  storage = getDefaultCollectionStorage(),
   monitor = null,
   allowLocalhostForTests = false,
   requireOfficialDomain = true,

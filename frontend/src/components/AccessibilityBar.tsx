@@ -374,7 +374,7 @@ export function AccessibilityBar({
 
         {/* Band 3 (Desktop): BOLD SOLID NAVY PRIMARY NAVBAR with Vibrant Saffron Bottom Rail (PM-KISAN / CPGRAMS pattern) */}
         <div className="hidden border-b-[3px] border-b-[var(--haq-navbar-rail)] bg-[var(--haq-navbar-bg)] text-[var(--haq-navbar-ink)] md:block">
-          <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-2 px-6">
+          <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-2 px-3 lg:px-6">
             <nav
               aria-label={isHi ? 'मुख्य नेविगेशन' : 'Main Navigation'}
               className="flex flex-wrap items-center"

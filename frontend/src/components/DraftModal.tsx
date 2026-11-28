@@ -8,8 +8,10 @@ import {
   FileWarning,
   Printer,
   RotateCcw,
+  Save,
 } from 'lucide-react';
 import { getLocalizedApiError, requestDraft } from '../api/client';
+import { saveDraftLocally } from '../storage/casesStore';
 import type { DraftResponse, UILanguage } from '../types';
 import {
   AlertBanner,
@@ -30,12 +32,13 @@ interface Props {
   draftType: string;
   lang: UILanguage;
   initialSummary: string;
+  caseId?: string | null;
   onClose: () => void;
 }
 
 const PLACEHOLDER_REGEX = /\[[^\]\r\n]{2,120}\]/g;
 
-export function DraftModal({ draftType, lang, initialSummary, onClose }: Props) {
+export function DraftModal({ draftType, lang, initialSummary, caseId, onClose }: Props) {
   const isHi = lang === 'hi';
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -46,6 +49,7 @@ export function DraftModal({ draftType, lang, initialSummary, onClose }: Props) 
   const [copied, setCopied] = useState(false);
   const [copyError, setCopyError] = useState<string | null>(null);
   const [downloadedNotice, setDownloadedNotice] = useState(false);
+  const [savedNotice, setSavedNotice] = useState(false);
   const [printSafeView, setPrintSafeView] = useState(false);
 
   const [applicantName, setApplicantName] = useState('');
@@ -305,10 +309,40 @@ export function DraftModal({ draftType, lang, initialSummary, onClose }: Props) 
     window.print();
   }
 
+  function handleSaveToDrafts() {
+    if (!editedText.trim()) return;
+    saveDraftLocally({
+      case_id: caseId || null,
+      draft_type: draftType,
+      title: draft?.title || (isHi ? 'आवेदन ड्राफ्ट' : 'Application Draft'),
+      content: editedText,
+      language: lang,
+      official_portal_url: draft?.official_portal_url || '',
+      submission_instructions: draft?.submission_instructions || '',
+      source_ids: draft?.source_ids || [],
+    });
+    setSavedNotice(true);
+  }
+
   const actionDisabled = loading || Boolean(error) || !editedText.trim();
 
   const footerContent = (
     <div className="flex w-full flex-wrap items-center justify-end gap-2">
+      <Button
+        variant="accent"
+        size="md"
+        disabled={actionDisabled}
+        leftIcon={<Save className="h-4 w-4" strokeWidth={1.85} />}
+        onClick={handleSaveToDrafts}
+      >
+        {savedNotice
+          ? isHi
+            ? 'ड्राफ्ट सहेजा गया'
+            : 'Saved in Drafts'
+          : isHi
+            ? 'ड्राफ्ट कार्यक्षेत्र में सहेजें'
+            : 'Save to Drafts'}
+      </Button>
       <Button
         variant="safe"
         size="md"
@@ -392,8 +426,8 @@ export function DraftModal({ draftType, lang, initialSummary, onClose }: Props) 
             <div className="space-y-1">
               <p className="font-semibold">
                 {isHi
-                  ? 'यह केवल समीक्षा योग्य ड्राफ्ट है — हक़ कोई आवेदन अपने आप सबमिट नहीं करता। [कोष्ठक] की सभी जानकारी स्वयं जांचें।'
-                  : 'Reviewable draft only — Haq does NOT submit anything automatically. Verify and replace every [PLACEHOLDER] yourself.'}
+                  ? 'यह आपकी समीक्षा के लिए तैयार किया गया ड्राफ्ट है। इसे किसी सरकारी विभाग या प्राधिकरण में जमा नहीं किया गया है।'
+                  : 'This is a draft prepared for your review. It has not been submitted to any government department or authority.'}
               </p>
               {draft?.submission_instructions ? <p>{draft.submission_instructions}</p> : null}
             </div>

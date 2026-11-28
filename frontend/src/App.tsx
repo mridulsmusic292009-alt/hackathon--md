@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
-import { WifiOff, HelpCircle, PhoneCall, Languages } from 'lucide-react';
-import { fetchHealth, getLocalizedApiError, requestGuidance } from './api/client';
+import { WifiOff, HelpCircle, PhoneCall, Languages, Mic, MicOff } from 'lucide-react';
+import { fetchHealth, getLocalizedApiError, requestGuidance, syncCreateServerCase } from './api/client';
 import { INDIA_JURISDICTIONS } from './data/jurisdictions';
 import { webSpeechAdapter } from './speech/adapter';
 import { AccessibilityBar } from './components/AccessibilityBar';
@@ -24,7 +24,14 @@ import {
   LoadingSkeleton,
 } from './components/ui';
 import { clearAllHaqLocalData } from './storage/localStore';
-import { createCaseFromGuidance, getDueRemindersSummary, listCases } from './storage/casesStore';
+import {
+  attachServerCaseId,
+  createCaseFromGuidance,
+  getDueRemindersSummary,
+  getOrCreateCitizenToken,
+  listCases,
+  updateTimelineStep,
+} from './storage/casesStore';
 import { DEFAULT_UI_PREFS, loadUIPrefs, saveUIPrefs } from './storage/prefsStore';
 import type {
   ActionIntent,
@@ -81,6 +88,10 @@ export default function App() {
   const [cases, setCases] = useState<CitizenCase[]>(() => listCases());
   const [savedCaseId, setSavedCaseId] = useState<string | null>(null);
   const [checklistCaseId, setChecklistCaseId] = useState<string | null>(null);
+  const [documentsSubTab, setDocumentsSubTab] = useState<'checklist' | 'drafts'>('checklist');
+  const [completedSteps, setCompletedSteps] = useState<number[]>([]);
+  const [clarifyListening, setClarifyListening] = useState(false);
+  const clarifyStopSpeechRef = useRef<(() => void) | null>(null);
 
   const activeRequestAbortRef = useRef<AbortController | null>(null);
   const lastAttemptRef = useRef<{ message: string; opts?: SubmitGuidanceOptions } | null>(null);
@@ -105,6 +116,7 @@ export default function App() {
     return () => {
       controller.abort();
       activeRequestAbortRef.current?.abort();
+      clarifyStopSpeechRef.current?.();
       window.removeEventListener('online', onOnline);
       window.removeEventListener('offline', onOffline);
     };
@@ -154,8 +166,12 @@ export default function App() {
     setLangMismatchNotice(false);
     setResumeNoticeTitle(null);
     setClarifyCustomText('');
+    clarifyStopSpeechRef.current?.();
+    clarifyStopSpeechRef.current = null;
+    setClarifyListening(false);
     if (opts?.actionIntent === 'new') {
       setSavedCaseId(null);
+      setCompletedSteps([]);
     }
     webSpeechAdapter.stopSpeaking();
 
@@ -255,6 +271,9 @@ export default function App() {
 
   function handleResetSession() {
     activeRequestAbortRef.current?.abort();
+    clarifyStopSpeechRef.current?.();
+    clarifyStopSpeechRef.current = null;
+    setClarifyListening(false);
     webSpeechAdapter.stopSpeaking();
     lastAttemptRef.current = null;
     setLoading(false);
@@ -268,6 +287,7 @@ export default function App() {
     setResumeNoticeTitle(null);
     setClarifyCustomText('');
     setSavedCaseId(null);
+    setCompletedSteps([]);
     setIntakeResetKey((k) => k + 1);
   }
 
@@ -276,10 +296,69 @@ export default function App() {
     const created = createCaseFromGuidance(response, {
       intake_context: lastIntakeContext,
       language: lang,
+      completed_steps: completedSteps,
     });
     setCases(listCases());
     setSavedCaseId(created.id);
     setChecklistCaseId(created.id);
+
+    const token = getOrCreateCitizenToken();
+    syncCreateServerCase(
+      {
+        title: created.title,
+        problem_summary: created.summary,
+        jurisdiction: {
+          level: response.jurisdiction.level,
+          state: response.jurisdiction.state,
+          district: response.jurisdiction.district,
+          jurisdiction_code: response.jurisdiction.state_code || 'IN-CENTRAL',
+        },
+      },
+      token
+    ).then((serverCaseId) => {
+      if (serverCaseId) {
+        setCases(attachServerCaseId(created.id, serverCaseId));
+      }
+    });
+  }
+
+  function handleToggleStepComplete(stepNumber: number) {
+    const isCurrentlyDone = completedSteps.includes(stepNumber);
+    const nextDone = !isCurrentlyDone;
+    setCompletedSteps((prev) =>
+      nextDone ? Array.from(new Set([...prev, stepNumber])) : prev.filter((n) => n !== stepNumber)
+    );
+    if (savedCaseId) {
+      const targetCase = cases.find((c) => c.id === savedCaseId);
+      const targetEntry = targetCase?.timeline[stepNumber - 1];
+      if (targetEntry) {
+        const updatedCases = updateTimelineStep(savedCaseId, targetEntry.id, { completed: nextDone });
+        setCases(updatedCases);
+      }
+    }
+  }
+
+  function handleToggleClarifySpeech() {
+    if (clarifyListening) {
+      clarifyStopSpeechRef.current?.();
+      clarifyStopSpeechRef.current = null;
+      setClarifyListening(false);
+      return;
+    }
+    setClarifyListening(true);
+    clarifyStopSpeechRef.current = webSpeechAdapter.startListening({
+      lang: isHi ? 'hi-IN' : 'en-IN',
+      onResult: (transcript) => {
+        if (transcript) setClarifyCustomText(transcript);
+      },
+      onError: () => {
+        setClarifyListening(false);
+      },
+      onEnd: () => {
+        clarifyStopSpeechRef.current = null;
+        setClarifyListening(false);
+      },
+    });
   }
 
   function handleDeleteAllLocalData() {
@@ -326,7 +405,10 @@ export default function App() {
         onResetSession={handleResetSession}
         hasActiveSession={Boolean(response)}
         activeTab={activeTab}
-        onSelectTab={setActiveTab}
+        onSelectTab={(tab) => {
+          if (tab === 'documents') setDocumentsSubTab('checklist');
+          setActiveTab(tab);
+        }}
         dueReminderCount={reminderSummary.activeCount}
         casesCount={cases.filter((c) => c.status !== 'archived').length}
       />
@@ -583,8 +665,8 @@ export default function App() {
                 variant="guidance"
                 label={
                   isHi
-                    ? 'आपकी समस्या समझकर सत्यापित आधिकारिक स्रोत खोजे जा रहे हैं...'
-                    : 'Understanding your problem and checking verified official sources...'
+                    ? 'आपकी समस्या समझकर आधिकारिक स्रोत और प्रासंगिक दस्तावेज़ जांचे जा रहे हैं...'
+                    : 'Understanding your problem and checking official sources...'
                 }
               />
             )}
@@ -658,14 +740,24 @@ export default function App() {
                 <p className="text-sm font-semibold text-[var(--haq-ink-muted)]">
                   {response.problem_summary}
                 </p>
-                <h2 className="flex items-start gap-2 text-lg font-bold leading-snug text-[var(--haq-ink)]">
-                  <HelpCircle
-                    className="mt-1 h-5 w-5 shrink-0 text-[var(--haq-accent)]"
-                    strokeWidth={1.85}
-                    aria-hidden="true"
-                  />
-                  <span>{response.clarifying_question.question}</span>
-                </h2>
+                <div className="space-y-1.5">
+                  <h2 className="flex items-start gap-2 text-lg font-bold leading-snug text-[var(--haq-ink)]">
+                    <HelpCircle
+                      className="mt-1 h-5 w-5 shrink-0 text-[var(--haq-accent)]"
+                      strokeWidth={1.85}
+                      aria-hidden="true"
+                    />
+                    <span>{response.clarifying_question.question}</span>
+                  </h2>
+                  <p className="text-xs leading-relaxed text-[var(--haq-ink-muted)]">
+                    <strong className="text-[var(--haq-ink)]">
+                      {isHi ? 'यह जानकारी क्यों ज़रूरी है: ' : 'Why this matters: '}
+                    </strong>
+                    {isHi
+                      ? 'सही राज्य, विभाग या सरकारी स्तर पता चलने पर ही हक़ सटीक पोर्टल और नियम दिखा सकता है।'
+                      : 'Rules, grievance portals, and authorities differ by jurisdiction and scheme level.'}
+                  </p>
+                </div>
                 <div className="grid gap-2.5">
                   {response.clarifying_question.quick_options.map((opt) => (
                     <Button
@@ -713,15 +805,58 @@ export default function App() {
                       )}
                     </FormField>
                   </div>
-                  <Button
-                    type="submit"
-                    variant="primary"
-                    size="md"
-                    disabled={loading || clarifyCustomText.trim().length < 2}
-                    className="min-h-[44px] min-w-[44px] shrink-0"
-                  >
-                    {isHi ? 'उत्तर भेजें' : 'Submit Answer'}
-                  </Button>
+                  <div className="flex flex-wrap items-center gap-2">
+                    {webSpeechAdapter.isRecognitionSupported() && (
+                      <Button
+                        type="button"
+                        variant={clarifyListening ? 'danger' : 'secondary'}
+                        size="md"
+                        aria-pressed={clarifyListening}
+                        onClick={handleToggleClarifySpeech}
+                        leftIcon={
+                          clarifyListening ? (
+                            <MicOff className="h-4 w-4" strokeWidth={1.85} />
+                          ) : (
+                            <Mic className="h-4 w-4" strokeWidth={1.85} />
+                          )
+                        }
+                        className="min-h-[44px] shrink-0"
+                      >
+                        {clarifyListening
+                          ? isHi
+                            ? 'रोकें'
+                            : 'Stop'
+                          : isHi
+                            ? 'बोलें'
+                            : 'Speak'}
+                      </Button>
+                    )}
+                    <Button
+                      type="submit"
+                      variant="primary"
+                      size="md"
+                      disabled={loading || clarifyCustomText.trim().length < 2}
+                      className="min-h-[44px] min-w-[44px] shrink-0"
+                    >
+                      {isHi ? 'उत्तर भेजें' : 'Submit Answer'}
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      size="md"
+                      disabled={loading}
+                      onClick={() =>
+                        submitToHaq(
+                          isHi
+                            ? 'केंद्र सरकार या अखिल भारतीय सामान्य मार्गदर्शन दिखाएं'
+                            : 'Skip clarification and show general All-India guidance'
+                        )
+                      }
+                      className="min-h-[44px] shrink-0"
+                    >
+                      {isHi ? 'छोड़ें — सामान्य मदद देखें' : 'Skip — show general guidance'}
+                    </Button>
+                  </div>
                 </form>
               </Card>
             )}
@@ -745,7 +880,12 @@ export default function App() {
                   }}
                   onSaveToCases={handleSaveCurrentToCases}
                   savedCaseId={savedCaseId}
-                  onOpenChecklist={() => setActiveTab('documents')}
+                  onOpenChecklist={() => {
+                    setDocumentsSubTab('checklist');
+                    setActiveTab('documents');
+                  }}
+                  completedSteps={completedSteps}
+                  onToggleStepComplete={handleToggleStepComplete}
                 />
               )}
           </>
@@ -760,6 +900,12 @@ export default function App() {
             onDeleteAllLocalData={handleDeleteAllLocalData}
             onOpenChecklistForCase={(cid) => {
               setChecklistCaseId(cid);
+              setDocumentsSubTab('checklist');
+              setActiveTab('documents');
+            }}
+            onOpenDraftWorkspaceForCase={(cid) => {
+              setChecklistCaseId(cid);
+              setDocumentsSubTab('drafts');
               setActiveTab('documents');
             }}
             onResumeOnHome={(c) => {
@@ -773,12 +919,18 @@ export default function App() {
                 setLastUserMessage(c.summary);
                 setLastIntakeContext(c.intake_context);
                 setSavedCaseId(c.id);
+                setCompletedSteps(
+                  c.timeline
+                    .map((entry, idx) => (entry.completed ? idx + 1 : -1))
+                    .filter((n) => n > 0)
+                );
                 setResumeNoticeTitle(null);
                 const snapLang: UILanguage = c.guidance_snapshot.language === 'en' ? 'en' : 'hi';
                 setLangMismatchNotice(snapLang !== lang);
               } else {
                 setResponse(null);
                 setSavedCaseId(null);
+                setCompletedSteps([]);
                 setLastUserMessage('');
                 setLastIntakeContext(undefined);
                 setResumeNoticeTitle(c.title);
@@ -796,6 +948,7 @@ export default function App() {
             selectedCaseId={checklistCaseId}
             onSelectCaseId={setChecklistCaseId}
             onCasesChange={setCases}
+            initialSubTab={documentsSubTab}
           />
         )}
 
@@ -920,6 +1073,7 @@ export default function App() {
           draftType={activeDraftType}
           lang={lang}
           initialSummary={lastUserMessage || response.problem_summary}
+          caseId={savedCaseId}
           onClose={() => setActiveDraftType(null)}
         />
       )}

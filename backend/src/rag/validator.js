@@ -96,6 +96,17 @@ const GuidanceResponseSchema = z.object({
   query_understanding: z.any().optional(),
   orchestration_decision: z.any().optional(),
   evidence_references: z.array(z.any()).optional(),
+  structured_evidence: z.array(z.any()).optional(),
+  retrieval_plan: z.any().optional(),
+  contradiction_report: z.any().optional(),
+  external_research_report: z.any().optional(),
+  sanitization_warnings: z.array(z.any()).optional(),
+  situation_analysis: z.any().optional(),
+  jurisdiction_applicability: z.any().optional(),
+  evidence_reasoning: z.any().optional(),
+  decision_plan: z.any().optional(),
+  clarification_plan: z.any().optional(),
+  reliability_assessment: z.any().optional(),
 });
 
 const MANDATORY_LIMITATION_HI =

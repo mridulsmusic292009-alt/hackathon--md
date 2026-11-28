@@ -8,6 +8,12 @@ import { buildLocalFallbackGuidance } from './fallback.js';
 import { buildDocumentChecklist } from './checklist.js';
 import { computeVerificationSummary } from './verification.js';
 import { orchestrateKnowledgeRetrieval } from '../orchestration/universalOrchestrator.js';
+import { analyzeCitizenSituation } from '../reasoning/situationAnalysis.js';
+import { evaluateJurisdictionApplicability } from '../reasoning/jurisdictionEngine.js';
+import { reasonOverEvidence } from '../reasoning/evidenceReasoning.js';
+import { buildReliableDecision } from '../reasoning/decisionEngine.js';
+import { generateTargetedClarifications } from '../reasoning/clarificationEngine.js';
+import { assessReliability, enforceSafetyAndRoleGuard } from '../reasoning/reliabilityEngine.js';
 
 function collectCandidateSourceIds(candidate) {
   const ids = new Set();
@@ -132,7 +138,12 @@ export async function processCitizenGuidance({
   const aiProvider = aiProviderOverride || getAIProvider();
 
   if (safetyRisk.level !== 'immediate' && aiProvider.isAvailable() && aiProvider.checkCalibratedSafetyRisk) {
-    const decision = await aiProvider.checkCalibratedSafetyRisk(redactedText);
+    let decision = null;
+    try {
+      decision = await aiProvider.checkCalibratedSafetyRisk(redactedText);
+    } catch {
+      decision = null;
+    }
     if (decision && decision.immediateProbability >= 0.8) {
       safetyRisk = {
         ...safetyRisk,
@@ -306,6 +317,21 @@ export async function processCitizenGuidance({
     if (orchestration.evidence_references?.length) {
       out.evidence_references = orchestration.evidence_references.slice(0, 8);
     }
+    if (orchestration.structured_evidence?.length) {
+      out.structured_evidence = orchestration.structured_evidence.slice(0, 8);
+    }
+    if (orchestration.retrieval_plan) {
+      out.retrieval_plan = orchestration.retrieval_plan;
+    }
+    if (orchestration.contradiction_report) {
+      out.contradiction_report = orchestration.contradiction_report;
+    }
+    if (orchestration.external_research_report) {
+      out.external_research_report = orchestration.external_research_report;
+    }
+    if (orchestration.sanitization_warnings?.length) {
+      out.sanitization_warnings = orchestration.sanitization_warnings;
+    }
     out.retrieval_metadata = {
       pipeline: 'universal_hybrid_v3',
       detected_subjects: analysis.queryProfile?.subjects || [],
@@ -325,8 +351,73 @@ export async function processCitizenGuidance({
       conflictWarnings: universalRetrieval.conflict_warnings || [],
       language: out.language,
     });
+
+    // Part 4A: Reliable Answer & Decision Engine (situation -> jurisdiction -> evidence reasoning -> decision -> clarification -> reliability & safety guard)
+    const situationAnalysis = analyzeCitizenSituation({
+      message: augmentedMessage,
+      understanding: analysis.understanding,
+      safetyRisk: effectiveSafetyRisk,
+      structuredEvidence: orchestration.structured_evidence || [],
+      retrievedSources,
+      sessionContext,
+    });
+    const jurisdictionApplicability = evaluateJurisdictionApplicability({
+      situation: situationAnalysis,
+      understanding: analysis.understanding,
+      structuredEvidence: orchestration.structured_evidence || [],
+      retrievedSources,
+      message: augmentedMessage,
+    });
+    const evidenceReasoning = reasonOverEvidence({
+      candidate: out,
+      structuredEvidence: orchestration.structured_evidence || [],
+      retrievedSources,
+      jurisdictionEval: jurisdictionApplicability,
+      contradictionReport: orchestration.contradiction_report || null,
+    });
+    const clarificationPlan = generateTargetedClarifications({
+      situation: situationAnalysis,
+      jurisdictionEval: jurisdictionApplicability,
+      evidenceReasoning,
+      sessionContext,
+      message: augmentedMessage,
+      language: out.language,
+    });
+    const guardedOut = enforceSafetyAndRoleGuard({
+      safetyRisk: effectiveSafetyRisk,
+      response: out,
+      fallbackCandidate,
+      emergencyContacts,
+      language: out.language,
+    });
+    const decisionPlan = buildReliableDecision({
+      situation: situationAnalysis,
+      jurisdictionEval: jurisdictionApplicability,
+      evidenceReasoning,
+      guidanceCandidate: guardedOut,
+      verifiedContacts,
+      documentChecklist,
+      language: guardedOut.language,
+    });
+    const reliabilityAssessment = assessReliability({
+      situation: situationAnalysis,
+      jurisdictionEval: jurisdictionApplicability,
+      evidenceReasoning,
+      contradictionReport: orchestration.contradiction_report || null,
+      clarificationPlan,
+      retrievalErrors: orchestration.decision?.retrieval_errors || [],
+      language: guardedOut.language,
+    });
+
+    guardedOut.situation_analysis = situationAnalysis;
+    guardedOut.jurisdiction_applicability = jurisdictionApplicability;
+    guardedOut.evidence_reasoning = evidenceReasoning;
+    guardedOut.decision_plan = decisionPlan;
+    guardedOut.clarification_plan = clarificationPlan;
+    guardedOut.reliability_assessment = reliabilityAssessment;
+
     return {
-      ...out,
+      ...guardedOut,
       redacted_pii_types: redactedTypes,
       ...(validatedResult.warnings?.length ? { validation_warnings: validatedResult.warnings } : {}),
     };
@@ -354,6 +445,8 @@ export async function processCitizenGuidance({
         verifiedContacts,
         historicalNotices: universalRetrieval.superseded_notices || [],
         discoveredSources: discoveryResult?.discovered_sources || [],
+        structuredEvidence: orchestration.structured_evidence || [],
+        contradictionReport: orchestration.contradiction_report || null,
       });
 
       const hasCoreGeminiPayload =

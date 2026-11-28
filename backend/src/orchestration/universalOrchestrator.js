@@ -6,6 +6,21 @@ import {
 import { getRegisteredProviders } from '../knowledge/providers.js';
 import { discoverExternalOfficialSources } from '../knowledge/discovery.js';
 import { recordRetrievalFailure } from '../knowledge/coverage.js';
+import { createRetrievalPlanner } from '../retrieval/planner.js';
+import { createHybridRetriever } from '../retrieval/hybridSearch.js';
+import { createPassageRetriever } from '../retrieval/passageRetriever.js';
+import {
+  analyzeContradictionsAndFreshness,
+  createCitationBuilder,
+  createEvidenceValidator,
+} from '../retrieval/evidenceEngine.js';
+import { createExternalResearchProvider } from '../retrieval/externalResearch.js';
+
+const defaultPlanner = createRetrievalPlanner();
+const defaultHybridRetriever = createHybridRetriever();
+const defaultPassageRetriever = createPassageRetriever();
+const defaultCitationBuilder = createCitationBuilder();
+const defaultEvidenceValidator = createEvidenceValidator();
 
 export function decideInitialAction({ understanding, safetyRisk, sessionContext = [] }) {
   if (safetyRisk?.level === 'immediate') {
@@ -224,20 +239,74 @@ export async function orchestrateKnowledgeRetrieval({
   const needsCurrentInfo = Boolean(understanding.required_knowledge_and_evidence?.needs_current_information);
   const jurisdictionVerified = Boolean(understanding.applicable_jurisdiction?.verified);
 
+  // Part 3A: Retrieval Planning -> Multi-source Hybrid Search -> Passage Extraction -> Contradiction & Citation Validation
+  const retrievalPlan = defaultPlanner.plan({
+    query,
+    understanding,
+    filters: { jurisdiction_codes: jurisdictionCodes },
+  });
+
+  const plannedRankMap = new Map();
+  for (const sq of retrievalPlan.sub_queries) {
+    const subSearch = defaultHybridRetriever.search({
+      query: sq.query,
+      filters: retrievalPlan.metadata_filters,
+      queryEmbedding,
+      pageSize: 6,
+    });
+    for (const item of subSearch.items) {
+      const docId = item.document.id || item.document.source_id;
+      const prev = plannedRankMap.get(docId);
+      if (!prev || item.total_score > prev.total_score) {
+        plannedRankMap.set(docId, item);
+      }
+    }
+  }
+  const plannedRankedItems = Array.from(plannedRankMap.values()).sort((a, b) => b.total_score - a.total_score);
+  const extractedPassages = defaultPassageRetriever.extractPassages({
+    query,
+    rankedResults: plannedRankedItems,
+    maxPassagesPerDoc: 2,
+    maxTotalPassages: 10,
+  });
+  const builtCitations = defaultCitationBuilder.build(extractedPassages);
+  const evidenceValidation = defaultEvidenceValidator.validate({
+    evidence: builtCitations.evidence,
+    citedSourceIds: builtCitations.evidence.map((e) => e.source_id),
+    citedEvidenceIds: builtCitations.evidence.map((e) => e.evidence_id),
+  });
+  const contradictionReport = analyzeContradictionsAndFreshness({
+    documents: mergedSources.length > 0 ? mergedSources : plannedRankedItems.map((x) => x.document),
+    query,
+    targetJurisdictionCodes: jurisdictionCodes,
+  });
+
   const needsExternalDiscovery =
     needsCurrentInfo ||
     !jurisdictionVerified ||
+    retrievalPlan.requires_external_research ||
     (legacyMatchedIssues.length === 0 && universalTopScore < 0.45);
 
   let discoveryResult = null;
+  let externalResearchReport = null;
   if (needsExternalDiscovery) {
-    discoveryResult = await discoverExternalOfficialSources({
-      query: understanding.problem_description || query,
-      jurisdiction: understanding.applicable_jurisdiction,
-      language: understanding.language,
-      missingInformation: understanding.missing_information || [],
-      aiProvider,
-    });
+    const extProvider = createExternalResearchProvider({ aiProvider });
+    const [discRes, extRes] = await Promise.all([
+      discoverExternalOfficialSources({
+        query: understanding.problem_description || query,
+        jurisdiction: understanding.applicable_jurisdiction,
+        language: understanding.language,
+        missingInformation: understanding.missing_information || [],
+        aiProvider,
+      }),
+      extProvider.research({
+        query: understanding.problem_description || query,
+        jurisdiction: understanding.applicable_jurisdiction,
+        language: understanding.language,
+      }),
+    ]);
+    discoveryResult = discRes;
+    externalResearchReport = extRes;
     if (legacyMatchedIssues.length === 0 && universalTopScore < 0.45) {
       recordRetrievalFailure({
         jurisdictionCode: understanding.applicable_jurisdiction?.state_code || (jurisdictionVerified ? 'IN-CENTRAL' : 'UNVERIFIED'),
@@ -300,6 +369,12 @@ export async function orchestrateKnowledgeRetrieval({
     },
     discovery_result: discoveryResult,
     evidence_references: evidenceRefs,
+    retrieval_plan: retrievalPlan,
+    structured_evidence: evidenceValidation.valid_evidence,
+    evidence_validation: evidenceValidation,
+    contradiction_report: contradictionReport,
+    external_research_report: externalResearchReport,
+    sanitization_warnings: builtCitations.sanitization_warnings,
     provider_results: providerResults,
   };
 }

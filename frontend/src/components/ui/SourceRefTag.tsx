@@ -16,6 +16,7 @@ export function SourceRefTag({
   onSelect,
 }: SourceRefTagProps) {
   const displayText = label || sourceId;
+  const wrapClass = /^https?:\/\//i.test(displayText) ? 'min-w-0 break-all' : 'min-w-0 break-words';
   const Icon = verified ? ShieldCheck : BookOpen;
   const toneClasses = verified
     ? 'bg-[var(--haq-safe-surface)] text-[var(--haq-safe-surface-ink)] border-[var(--haq-safe-border)]'
@@ -33,7 +34,7 @@ export function SourceRefTag({
         ].join(' ')}
       >
         <Icon className="h-4 w-4 shrink-0" strokeWidth={1.85} aria-hidden="true" />
-        <span className="min-w-0 break-all">{displayText}</span>
+        <span className={wrapClass}>{displayText}</span>
         <ExternalLink className="h-3.5 w-3.5 shrink-0" strokeWidth={1.85} aria-hidden="true" />
       </a>
     );
@@ -50,7 +51,7 @@ export function SourceRefTag({
         ].join(' ')}
       >
         <Icon className="h-4 w-4 shrink-0" strokeWidth={1.85} aria-hidden="true" />
-        <span className="min-w-0 break-all">{displayText}</span>
+        <span className={wrapClass}>{displayText}</span>
       </button>
     );
   }
@@ -63,7 +64,7 @@ export function SourceRefTag({
       ].join(' ')}
     >
       <Icon className="h-4 w-4 shrink-0" strokeWidth={1.85} aria-hidden="true" />
-      <span className="min-w-0 break-all">{displayText}</span>
+      <span className={wrapClass}>{displayText}</span>
     </span>
   );
 }

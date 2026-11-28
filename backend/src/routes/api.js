@@ -27,6 +27,29 @@ import {
 } from '../knowledge/ingestion.js';
 import { getAIProvider } from '../ai/provider.js';
 import { createAdminCollectionRouter } from './adminCollection.js';
+import { createActionCentreRouter } from './actionCentre.js';
+import { createRetrievalPlanner } from '../retrieval/planner.js';
+import { createHybridRetriever } from '../retrieval/hybridSearch.js';
+import { createPassageRetriever } from '../retrieval/passageRetriever.js';
+import {
+  analyzeContradictionsAndFreshness,
+  createCitationBuilder,
+  createEvidenceValidator,
+} from '../retrieval/evidenceEngine.js';
+import { createExternalResearchProvider } from '../retrieval/externalResearch.js';
+import { createRetrievalEvaluator } from '../retrieval/evaluator.js';
+
+const retrievalPlanner = createRetrievalPlanner();
+const hybridRetriever = createHybridRetriever();
+const passageRetriever = createPassageRetriever();
+const citationBuilder = createCitationBuilder();
+const evidenceValidator = createEvidenceValidator();
+const retrievalEvaluator = createRetrievalEvaluator({
+  retriever: hybridRetriever,
+  passageRetriever,
+  citationBuilder,
+  evidenceValidator,
+});
 
 export const apiRouter = express.Router();
 
@@ -106,6 +129,7 @@ apiRouter.get('/health', (_req, res) => {
       total_registry_sources: universalEntries.length,
       tracked_jurisdictions_count: indiaJurisdictions.length,
       retrieval_engine: 'universal_hybrid_v3',
+      part3_retrieval_engine: 'advanced_hybrid_part3a',
     },
     token_usage: getAIUsageMetrics(),
     privacy_policy: {
@@ -355,3 +379,166 @@ apiRouter.get('/knowledge/conflicts', (_req, res) => {
 
 // Protected Part 2A Administrative Collection & Monitoring Routes
 apiRouter.use('/admin/collection', createAdminCollectionRouter());
+
+// Part 3A Advanced Retrieval & Research Engine Endpoints (/api/v1/retrieval/*)
+const Part3RetrievalSearchSchema = z.object({
+  query: z.string().trim().min(2).max(1500),
+  filters: z
+    .object({
+      jurisdiction_codes: z.array(z.string().max(40)).max(20).optional(),
+      state: z.string().max(80).nullable().optional(),
+      district: z.string().max(80).nullable().optional(),
+      government_level: z.string().max(40).nullable().optional(),
+      issuing_authority: z.string().max(160).nullable().optional(),
+      department: z.string().max(160).nullable().optional(),
+      doc_type: z.string().max(40).nullable().optional(),
+      publication_date_from: z.string().max(30).nullable().optional(),
+      publication_date_to: z.string().max(30).nullable().optional(),
+      effective_date_from: z.string().max(30).nullable().optional(),
+      effective_date_to: z.string().max(30).nullable().optional(),
+      active_status: z.enum(['active', 'amended', 'superseded', 'repealed', 'all']).optional(),
+      include_historical: z.boolean().optional().default(false),
+      include_unverified: z.boolean().optional().default(false),
+      authority_class: z.string().max(60).nullable().optional(),
+      strict_jurisdiction: z.boolean().optional().default(true),
+    })
+    .optional()
+    .default({}),
+  page: z.number().int().min(1).max(100).optional().default(1),
+  page_size: z.number().int().min(1).max(50).optional().default(8),
+});
+
+apiRouter.post('/retrieval/search', (req, res) => {
+  const parsed = Part3RetrievalSearchSchema.safeParse(req.body || {});
+  if (!parsed.success) {
+    return res.status(400).json({
+      error: 'Invalid retrieval search request',
+      details: parsed.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`),
+    });
+  }
+
+  const searchRes = hybridRetriever.search({
+    query: parsed.data.query,
+    filters: parsed.data.filters,
+    page: parsed.data.page,
+    pageSize: parsed.data.page_size,
+  });
+  const passages = passageRetriever.extractPassages({
+    query: parsed.data.query,
+    rankedResults: searchRes.items,
+  });
+  const { evidence, sanitization_warnings } = citationBuilder.build(passages);
+  const validation = evidenceValidator.validate({
+    evidence,
+    citedSourceIds: evidence.map((e) => e.source_id),
+    citedEvidenceIds: evidence.map((e) => e.evidence_id),
+  });
+  const contradictions = analyzeContradictionsAndFreshness({
+    documents: searchRes.items.map((i) => i.document),
+    query: parsed.data.query,
+    targetJurisdictionCodes: parsed.data.filters.jurisdiction_codes || ['IN-CENTRAL'],
+  });
+
+  return res.json({
+    query: searchRes.query,
+    total: searchRes.total,
+    page: searchRes.page,
+    page_size: searchRes.page_size,
+    total_pages: searchRes.total_pages,
+    cache_hit: searchRes.cache_hit,
+    evidence: validation.valid_evidence,
+    validation,
+    contradiction_report: contradictions,
+    sanitization_warnings,
+  });
+});
+
+apiRouter.post('/retrieval/research', async (req, res) => {
+  const query = String(req.body?.query || '').trim();
+  if (query.length < 2 || query.length > 1500) {
+    return res.status(400).json({ error: 'Query must be between 2 and 1500 characters' });
+  }
+
+  const filters = req.body?.filters && typeof req.body.filters === 'object' ? req.body.filters : {};
+  const plan = retrievalPlanner.plan({ query, filters });
+
+  const itemMap = new Map();
+  for (const sq of plan.sub_queries) {
+    const subRes = hybridRetriever.search({ query: sq.query, filters: plan.metadata_filters, pageSize: 6 });
+    for (const item of subRes.items) {
+      const id = item.document.id || item.document.source_id;
+      if (!itemMap.has(id) || item.total_score > itemMap.get(id).total_score) {
+        itemMap.set(id, item);
+      }
+    }
+  }
+  const combinedRanked = Array.from(itemMap.values()).sort((a, b) => b.total_score - a.total_score);
+  const passages = passageRetriever.extractPassages({ query, rankedResults: combinedRanked });
+  const { evidence, sanitization_warnings } = citationBuilder.build(passages);
+  const validation = evidenceValidator.validate({
+    evidence,
+    citedSourceIds: evidence.map((e) => e.source_id),
+    citedEvidenceIds: evidence.map((e) => e.evidence_id),
+  });
+  const contradictionReport = analyzeContradictionsAndFreshness({
+    documents: combinedRanked.map((r) => r.document),
+    query,
+    targetJurisdictionCodes: plan.metadata_filters.jurisdiction_codes || ['IN-CENTRAL'],
+  });
+
+  let externalResearch = null;
+  if (req.body?.allow_external === true || plan.requires_external_research) {
+    const ext = createExternalResearchProvider({ aiProvider: getAIProvider() });
+    externalResearch = await ext.research({
+      query,
+      language: req.body?.language || 'en',
+    });
+  }
+
+  return res.json({
+    retrieval_plan: plan,
+    evidence: validation.valid_evidence,
+    validation,
+    contradiction_report: contradictionReport,
+    external_research: externalResearch,
+    sanitization_warnings,
+  });
+});
+
+apiRouter.get('/retrieval/evaluate', (_req, res) => {
+  const report = retrievalEvaluator.evaluate();
+  return res.json(report);
+});
+
+// Part 4A Reliable Answer & Decision Engine Endpoint
+apiRouter.post('/decision/analyze', async (req, res) => {
+  const parsed = GuideRequestSchema.safeParse(req.body);
+  if (!parsed.success) {
+    return res.status(400).json({
+      error: 'Invalid decision analysis request',
+      details: parsed.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`),
+    });
+  }
+
+  try {
+    const result = await processCitizenGuidance({
+      message: parsed.data.message,
+      language: parsed.data.language,
+      jurisdictionHint: parsed.data.jurisdiction_hint,
+      sessionContext: parsed.data.session_context,
+      actionIntent: parsed.data.action_intent || 'new',
+      responseMode: parsed.data.response_mode || 'detailed',
+      previousPlanSummary: parsed.data.previous_plan_summary || '',
+      intakeContext: parsed.data.intake_context || {},
+      bypassEmergencyCard: Boolean(parsed.data.bypass_emergency_card),
+    });
+    return res.json(result);
+  } catch {
+    return res.status(500).json({
+      error: 'Unable to complete reliable decision analysis right now. In an emergency, call 112 or 181 directly.',
+    });
+  }
+});
+
+// Part 5A Citizen Action Centre Routes (/api/v1/action-centre/*)
+apiRouter.use('/action-centre', createActionCentreRouter());

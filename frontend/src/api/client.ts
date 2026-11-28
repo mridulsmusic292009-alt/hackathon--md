@@ -1,4 +1,5 @@
 import type {
+  ActionCentreAuthoritiesResponse,
   ActionIntent,
   ChecklistItem,
   DirectoryContact,
@@ -10,7 +11,10 @@ import type {
   HealthResponse,
   JurisdictionRegistryItem,
   LegalSourceDetail,
+  PreparedDraftResponse,
   ResponseMode,
+  RetrievalSearchResponse,
+  SchemeAssistResponse,
   UILanguage,
 } from '../types';
 
@@ -301,14 +305,31 @@ export function validateGuideApiResponse(raw: unknown): GuideApiResponse {
     for (const arrField of [
       'retrieved_passages',
       'evidence_references',
+      'structured_evidence',
       'superseded_notices',
       'discovered_sources',
       'conflict_warnings',
       'uncertainty_notes',
       'document_checklist',
+      'sanitization_warnings',
     ]) {
       if (out[arrField] !== undefined && !Array.isArray(out[arrField])) {
         delete out[arrField];
+      }
+    }
+    for (const objField of [
+      'retrieval_plan',
+      'contradiction_report',
+      'external_research_report',
+      'situation_analysis',
+      'jurisdiction_applicability',
+      'evidence_reasoning',
+      'decision_plan',
+      'clarification_plan',
+      'reliability_assessment',
+    ]) {
+      if (out[objField] !== undefined && !isRecord(out[objField])) {
+        delete out[objField];
       }
     }
     return out as unknown as GuidanceResponse;
@@ -458,4 +479,238 @@ export async function fetchSources(
   }
   const json = (await res.json()) as { sources: LegalSourceDetail[] };
   return json.sources || [];
+}
+
+export async function searchRetrievalEvidence(
+  payload: {
+    query: string;
+    filters?: {
+      jurisdiction_codes?: string[];
+      include_historical?: boolean;
+      include_unverified?: boolean;
+      strict_jurisdiction?: boolean;
+    };
+    page?: number;
+    page_size?: number;
+  },
+  opts?: { signal?: AbortSignal }
+): Promise<RetrievalSearchResponse> {
+  const res = await fetchWithTimeout(
+    `${API_BASE}/retrieval/search`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+      signal: opts?.signal,
+    },
+    15000
+  );
+  if (!res.ok) {
+    throw await buildHttpError(res, 'Could not retrieve supporting document passages.');
+  }
+  const raw = (await res.json()) as RetrievalSearchResponse;
+  if (!raw || !Array.isArray(raw.evidence)) {
+    throw new HaqApiError('server', 'Unexpected retrieval search format returned by Haq server.');
+  }
+  return raw;
+}
+
+// Part 5A Citizen Action Centre Endpoints (/api/v1/action-centre/*)
+
+export async function assistSchemes(
+  payload: {
+    query: string;
+    jurisdiction_codes?: string[];
+    citizen_profile?: {
+      state?: string;
+      citizen_category?: string;
+      age?: number;
+      income_category?: string;
+    };
+    language?: UILanguage | 'hinglish';
+    limit?: number;
+  },
+  opts?: { signal?: AbortSignal }
+): Promise<SchemeAssistResponse> {
+  const res = await fetchWithTimeout(
+    `${API_BASE}/action-centre/schemes/assist`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+      signal: opts?.signal,
+    },
+    15000
+  );
+  if (!res.ok) {
+    throw await buildHttpError(res, 'Could not evaluate relevant government schemes.');
+  }
+  return (await res.json()) as SchemeAssistResponse;
+}
+
+export async function fetchActionCentreAuthorities(
+  params?: {
+    q?: string;
+    state?: string;
+    category?: string;
+    domain?: string;
+    level?: string;
+    language?: UILanguage;
+  },
+  opts?: { signal?: AbortSignal }
+): Promise<ActionCentreAuthoritiesResponse> {
+  const sp = new URLSearchParams();
+  sp.set('state', params?.state || 'uttar_pradesh');
+  if (params?.q) sp.set('q', params.q);
+  if (params?.category) sp.set('category', params.category);
+  if (params?.domain) sp.set('domain', params.domain);
+  if (params?.level) sp.set('level', params.level);
+  if (params?.language) sp.set('language', params.language);
+
+  const res = await fetchWithTimeout(
+    `${API_BASE}/action-centre/authorities?${sp.toString()}`,
+    { signal: opts?.signal },
+    15000
+  );
+  if (!res.ok) {
+    throw await buildHttpError(res, 'Could not load authority directory metadata.');
+  }
+  return (await res.json()) as ActionCentreAuthoritiesResponse;
+}
+
+export async function prepareActionCentreDraft(
+  payload: {
+    draft_type: string;
+    language: UILanguage;
+    details?: Record<string, string>;
+    case_id?: string | null;
+  },
+  opts?: { signal?: AbortSignal; citizenToken?: string }
+): Promise<PreparedDraftResponse> {
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  if (opts?.citizenToken && opts.citizenToken.length >= 16) {
+    headers['x-citizen-token'] = opts.citizenToken;
+  }
+  const res = await fetchWithTimeout(
+    `${API_BASE}/action-centre/drafts/prepare`,
+    {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(payload),
+      signal: opts?.signal,
+    },
+    15000
+  );
+  if (!res.ok) {
+    throw await buildHttpError(res, 'Could not prepare citizen draft.');
+  }
+  return (await res.json()) as PreparedDraftResponse;
+}
+
+export async function syncCreateServerCase(
+  payload: {
+    title: string;
+    problem_summary: string;
+    jurisdiction?: {
+      level: string;
+      state: string | null;
+      district: string | null;
+      jurisdiction_code: string;
+    };
+    user_notes?: string[];
+  },
+  citizenToken: string
+): Promise<string | null> {
+  try {
+    const res = await fetchWithTimeout(
+      `${API_BASE}/action-centre/cases`,
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-citizen-token': citizenToken,
+        },
+        body: JSON.stringify(payload),
+      },
+      8000
+    );
+    if (!res.ok) return null;
+    const json = (await res.json()) as { case?: { case_id?: string } };
+    return json?.case?.case_id ?? null;
+  } catch {
+    return null;
+  }
+}
+
+export async function syncUpdateServerCase(
+  serverCaseId: string,
+  patch: Record<string, unknown>,
+  citizenToken: string
+): Promise<void> {
+  try {
+    await fetchWithTimeout(
+      `${API_BASE}/action-centre/cases/${encodeURIComponent(serverCaseId)}`,
+      {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-citizen-token': citizenToken,
+        },
+        body: JSON.stringify(patch),
+      },
+      8000
+    );
+  } catch {
+    // Best-effort mirror; local storage remains primary
+  }
+}
+
+export async function syncDeleteServerCase(
+  serverCaseId: string,
+  citizenToken: string
+): Promise<void> {
+  try {
+    await fetchWithTimeout(
+      `${API_BASE}/action-centre/cases/${encodeURIComponent(serverCaseId)}`,
+      {
+        method: 'DELETE',
+        headers: { 'x-citizen-token': citizenToken },
+      },
+      8000
+    );
+  } catch {
+    // Best-effort mirror
+  }
+}
+
+export async function syncCreateServerReminder(
+  serverCaseId: string,
+  payload: {
+    title: string;
+    due_date: string;
+    reminder_type?: string;
+    source_id?: string | null;
+    notes?: string;
+  },
+  citizenToken: string
+): Promise<string | null> {
+  try {
+    const res = await fetchWithTimeout(
+      `${API_BASE}/action-centre/cases/${encodeURIComponent(serverCaseId)}/reminders`,
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-citizen-token': citizenToken,
+        },
+        body: JSON.stringify(payload),
+      },
+      8000
+    );
+    if (!res.ok) return null;
+    const json = (await res.json()) as { reminder?: { reminder_id?: string } };
+    return json?.reminder?.reminder_id ?? null;
+  } catch {
+    return null;
+  }
 }

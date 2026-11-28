@@ -647,16 +647,20 @@ export async function analyzeProblem({
   let llmAnalysis = null;
   if (aiProvider && aiProvider.isAvailable() && typeof aiProvider.understandProblem === 'function') {
     const domainsRegistry = getDomainsRegistry();
-    llmAnalysis = await aiProvider.understandProblem({
-      redactedInput: redactedText,
-      sessionContext: (sessionContext || []).slice(-4),
-      language,
-      availableDomains: (domainsRegistry.domains || []).map((d) => ({
-        code: d.code,
-        name: d.name_en,
-        description: d.description_en,
-      })),
-    });
+    try {
+      llmAnalysis = await aiProvider.understandProblem({
+        redactedInput: redactedText,
+        sessionContext: (sessionContext || []).slice(-4),
+        language,
+        availableDomains: (domainsRegistry.domains || []).map((d) => ({
+          code: d.code,
+          name: d.name_en,
+          description: d.description_en,
+        })),
+      });
+    } catch {
+      llmAnalysis = null;
+    }
   }
 
   // Merge deterministic issues and any extra nuanced issues detected by Gemini

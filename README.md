@@ -31,6 +31,23 @@
 
 ## Architecture & Docs
 
+- [Part 5B Frontend Project Understanding](./docs/HAQ_PART5_FRONTEND_PROJECT_UNDERSTANDING.md)
+- [Part 5B My Cases UX](./docs/HAQ_PART5_MY_CASES_UX.md)
+- [Part 5B Action Centre UX](./docs/HAQ_PART5_ACTION_CENTRE_UX.md)
+- [Part 5B Document Centre UX](./docs/HAQ_PART5_DOCUMENT_CENTRE_UX.md)
+- [Part 5B Draft Workspace UX](./docs/HAQ_PART5_DRAFT_WORKSPACE_UX.md)
+- [Part 5B Scheme Discovery UX](./docs/HAQ_PART5_SCHEME_DISCOVERY_UX.md)
+- [Part 5B Frontend Test Report](./docs/HAQ_PART5_FRONTEND_TEST_REPORT.md)
+- [Part 5A Backend Test Report](./docs/HAQ_PART5_BACKEND_TEST_REPORT.md)
+- [Part 4A Decision Engine & Reasoning](./docs/HAQ_PART4_DECISION_ENGINE.md)
+- [Part 3B Project Understanding](./docs/HAQ_PART3_FRONTEND_PROJECT_UNDERSTANDING.md)
+- [Part 3B Research UX](./docs/HAQ_PART3_RESEARCH_UX.md)
+- [Part 3B Source & Evidence Presentation](./docs/HAQ_PART3_SOURCE_PRESENTATION.md)
+- [Part 3B Frontend Implementation](./docs/HAQ_PART3_FRONTEND_IMPLEMENTATION.md)
+- [Part 3B Frontend Test Report](./docs/HAQ_PART3_FRONTEND_TEST_REPORT.md)
+- [Part 3A Retrieval Architecture](./docs/HAQ_PART3_RETRIEVAL_ARCHITECTURE.md)
+- [Part 3A Evidence & Citations](./docs/HAQ_PART3_EVIDENCE_AND_CITATIONS.md)
+- [Part 3A Backend Test Report](./docs/HAQ_PART3_BACKEND_TEST_REPORT.md)
 - [Part 2B Knowledge Admin Dashboard Guide](./docs/HAQ_PART2_ADMIN_DASHBOARD.md)
 - [Part 2B Frontend Audit](./docs/HAQ_PART2_FRONTEND_AUDIT.md)
 - [Part 2B Frontend Implementation](./docs/HAQ_PART2_FRONTEND_IMPLEMENTATION.md)
@@ -73,11 +90,11 @@
    ```bash
    npm run install:all
    ```
-3. **Run automated unit/integration test suite (`54` tests across 10 suites):**
+3. **Run automated unit/integration test suite (`62` tests across 13 suites):**
    ```bash
    npm test
    ```
-4. **Run real-browser CDP & API end-to-end suite (`7` specs across `360px`–`1440px` EN & HI + Admin `/admin`):**
+4. **Run real-browser CDP & API end-to-end suite (`10` specs across `360px`–`1440px` EN & HI + Admin `/admin` + Action Centre):**
    ```bash
    npm run build:frontend
    node tests/e2e/run.mjs
