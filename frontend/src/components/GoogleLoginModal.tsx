@@ -233,8 +233,8 @@ export function GoogleLoginModal({
   const notConfiguredNote =
     cfAuth && !cfAuth.googleConfigured
       ? isHi
-        ? 'Google OAuth अभी सर्वर पर कॉन्फ़िगर नहीं है (Cloudflare Worker में GOOGLE_CLIENT_ID और GOOGLE_CLIENT_SECRET जोड़ें)।'
-        : 'Google OAuth is not configured on this server yet (set GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, and AUTH_SESSION_SECRET).'
+        ? 'Google साइन-इन अभी अस्थायी रूप से उपलब्ध नहीं है। कृपया बाद में पुनः प्रयास करें।'
+        : 'Google sign-in is temporarily unavailable. Please try again later.'
       : null;
 
   return (

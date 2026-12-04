@@ -223,8 +223,8 @@ export function CasesView({
       setMigrationDismissed(false);
       setFeedbackMessage(
         isHi
-          ? `${synced.synced_count} स्थानीय मामले Cloudflare D1 पर सुरक्षित रूप से सिंक हो गए।`
-          : `Synced ${synced.synced_count} local case(s) to Cloudflare D1.`
+          ? `${synced.synced_count} स्थानीय मामले आपके खाते में सुरक्षित रूप से सिंक हो गए।`
+          : `Synced ${synced.synced_count} local case(s) to your account.`
       );
     } catch {
       setMigrationError(
@@ -247,8 +247,8 @@ export function CasesView({
       onCasesChange(next);
       setFeedbackMessage(
         isHi
-          ? `क्लाउड (Cloudflare D1) से ${serverCases.length} मामले पुनर्स्थापित किए गए।`
-          : `Restored ${serverCases.length} case(s) from Cloudflare D1.`
+          ? `आपके खाते से ${serverCases.length} मामले पुनर्स्थापित किए गए।`
+          : `Restored ${serverCases.length} saved case(s) from your account.`
       );
     } catch {
       setMigrationError(
@@ -853,13 +853,13 @@ export function CasesView({
           {!persistent
             ? isHi
               ? 'ब्राउज़र ने लोकल स्टोरेज सीमित किया है — अस्थायी मेमोरी मोड सक्रिय है (पेज रिफ्रेश करने पर डेटा हट जाएगा)।'
-              : 'Browser persistent storage is restricted — running in temporary in-memory fallback (data clears on reload).'
+              : 'Browser storage is restricted — running in temporary in-memory mode (data clears on reload).'
             : cfAuth?.authenticated && cfAuth.user
               ? isHi
-                ? `आप ${cfAuth.user.email || cfAuth.user.name || 'Google खाता'} से साइन इन हैं — आपके मामले Cloudflare D1 पर आपके निजी खाते से सुरक्षित रूप से सिंक होते हैं (चैट इतिहास सर्वर पर नहीं सहेजा जाता)।`
-                : `Signed in as ${cfAuth.user.email || cfAuth.user.name || 'Google Citizen'} — your cases sync privately to Cloudflare D1 (chat histories stay local and never sync to servers).`
+                ? `आप ${cfAuth.user.email || cfAuth.user.name || 'Google खाता'} से साइन इन हैं — आपके मामले आपके निजी खाते में सुरक्षित रूप से सहेजे जाते हैं (चैट इतिहास सर्वर पर नहीं सहेजा जाता)।`
+                : `Signed in as ${cfAuth.user.email || cfAuth.user.name || 'Google Citizen'} — your cases sync privately to your account (chat histories stay on your device).`
               : isHi
-                ? 'यह डेटा केवल आपके इसी ब्राउज़र (localStorage) में सहेजा जाता है, हक़ के सर्वर पर नहीं। यह हार्डवेयर-एन्क्रिप्टेड नहीं है, इसलिए साझा कंप्यूटर या फोन पर उपयोग के बाद डेटा मिटा दें।'
+                ? 'यह डेटा केवल आपके इसी ब्राउज़र में सहेजा जाता है, हक़ के सर्वर पर नहीं। यह हार्डवेयर-एन्क्रिप्टेड नहीं है, इसलिए साझा कंप्यूटर या फोन पर उपयोग के बाद डेटा मिटा दें।'
                 : 'Cases are stored only in this browser (never on Haq servers). Browser storage is not hardware-encrypted — avoid shared public devices or delete local data when finished.'}
         </p>
       </InfoPanel>
@@ -918,7 +918,7 @@ export function CasesView({
         >
           <p className="text-sm leading-relaxed">
             {isHi
-              ? 'व्यक्तिगत मामले Cloudflare D1 में सुरक्षित रूप से सहेजने व पुनर्स्थापित करने के लिए Google लॉग इन आवश्यक है। इस डिवाइस के मौजूदा स्थानीय मामले सुरक्षित रहते हैं।'
+              ? 'व्यक्तिगत मामले क्लाउड में सुरक्षित रूप से सहेजने व पुनर्स्थापित करने के लिए Google लॉग इन आवश्यक है। इस डिवाइस के मौजूदा स्थानीय मामले सुरक्षित रहते हैं।'
               : 'Private cloud storage and cross-device case restore require Google sign-in. Any existing local guest cases remain on this device.'}
           </p>
         </AlertBanner>
@@ -1004,8 +1004,8 @@ export function CasesView({
         >
           <p className="text-sm leading-relaxed">
             {isHi
-              ? 'आपकी अनुमति के बिना स्थानीय मामले स्वचालित रूप से अपलोड नहीं किए जाते। इन्हें बिना डुप्लिकेट बनाए आपके Google खाते (Cloudflare D1) में सहेजने के लिए सिंक चुनें।'
-              : 'Local guest cases are never uploaded automatically without your consent. Approve sync to merge them into your Cloudflare D1 account without duplicates.'}
+              ? 'आपकी अनुमति के बिना स्थानीय मामले स्वचालित रूप से अपलोड नहीं किए जाते। इन्हें बिना डुप्लिकेट बनाए आपके Google खाते में सहेजने के लिए सिंक चुनें।'
+              : 'Local guest cases are never uploaded automatically without your consent. Approve sync to save them to your Google account without duplicates.'}
           </p>
         </AlertBanner>
       ) : null}
@@ -1308,8 +1308,8 @@ export function CasesView({
                         label={
                           c.server_case_id
                             ? isHi
-                              ? 'क्लाउड पर सिंक (D1)'
-                              : 'Synced to Cloud (D1)'
+                              ? 'क्लाउड पर सिंक'
+                              : 'Synced to Cloud'
                             : isHi
                               ? 'केवल स्थानीय'
                               : 'Local Only'
@@ -1436,8 +1436,8 @@ export function CasesView({
                             label={
                               activeCase.server_case_id
                                 ? isHi
-                                  ? 'क्लाउड पर सिंक (D1)'
-                                  : 'Synced to Cloud (D1)'
+                                  ? 'क्लाउड पर सिंक'
+                                  : 'Synced to Cloud'
                                 : isHi
                                   ? 'केवल स्थानीय'
                                   : 'Local Only'

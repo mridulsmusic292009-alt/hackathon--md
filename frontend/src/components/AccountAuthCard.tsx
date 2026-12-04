@@ -56,7 +56,7 @@ export function AccountAuthCard({ lang }: Props) {
         <StatusBadge
           size="sm"
           tone="safe"
-          label={isHi ? 'Cloudflare D1 स्टोरेज' : 'Cloudflare D1 Storage'}
+          label={isHi ? 'क्लाउड बैकअप' : 'Cloud Backup'}
         />
         <StatusBadge
           size="sm"
@@ -80,7 +80,7 @@ export function AccountAuthCard({ lang }: Props) {
               size="sm"
               tone="safe"
               icon={<ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />}
-              label={isHi ? 'Google + Cloudflare D1 सक्रिय' : 'Google + Cloudflare D1 Active'}
+              label={isHi ? 'Google सिंक सक्रिय' : 'Google Sync Active'}
             />
           </div>
           <Button
@@ -96,8 +96,8 @@ export function AccountAuthCard({ lang }: Props) {
         <div className="space-y-3">
           <AlertBanner tone="info" urgent={false}>
             {isHi
-              ? 'सामान्य खोज और मार्गदर्शन बिना लॉगिन के खुले हैं। अपने मामले और दस्तावेज़ क्लाउड (Cloudflare D1) में सहेजने के लिए Google से साइन इन करें।'
-              : 'Normal legal search and guidance work without login. Sign in with Google to save and restore your cases and documents in Cloudflare D1 across devices.'}
+              ? 'सामान्य खोज और मार्गदर्शन बिना लॉगिन के खुले हैं। अपने मामले और दस्तावेज़ सभी डिवाइस पर सुरक्षित सहेजने के लिए Google से साइन इन करें।'
+              : 'Normal legal search and guidance work without login. Sign in with Google to save and restore your cases and documents securely across devices.'}
           </AlertBanner>
           <Button
             type="button"
@@ -116,8 +116,8 @@ export function AccountAuthCard({ lang }: Props) {
           {cfAuth && !cfAuth.googleConfigured && (
             <p className="text-xs text-[var(--haq-ink-subtle)]">
               {isHi
-                ? 'नोट: Google OAuth सक्रिय करने के लिए Cloudflare Worker में GOOGLE_CLIENT_ID और GOOGLE_CLIENT_SECRET जोड़ें।'
-                : 'Note: Add GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET to Cloudflare Worker secrets to activate Google sign-in.'}
+                ? 'Google साइन-इन अभी अस्थायी रूप से उपलब्ध नहीं है।'
+                : 'Google sign-in is temporarily unavailable.'}
             </p>
           )}
         </div>

@@ -887,11 +887,11 @@ export function GuidanceView({
               label={
                 data.mode === 'gemini_live'
                   ? isHi
-                    ? 'Gemini AI + सत्यापित स्रोत'
-                    : 'Gemini AI + Verified Sources'
+                    ? 'सत्यापित आधिकारिक स्रोत'
+                    : 'Verified Official Sources'
                   : isHi
-                    ? 'स्थानीय सत्यापित ज्ञान-कोष'
-                    : 'Curated Local Verified Mode'
+                    ? 'स्थानीय सत्यापित स्रोत'
+                    : 'Curated Official Sources'
               }
             />
             {data.pii_redacted && (

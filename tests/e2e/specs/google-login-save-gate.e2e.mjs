@@ -203,8 +203,8 @@ test('Google Login Pop-up Gate — All Case & Storage Save Actions Require Googl
       });
       await page.clickRole('button', 'Retry Sync');
       await page.waitFor(
-        () => /Synced to Cloud \(D1\)/i.test(document.body.innerText) && !/Guest Case Sync Failed/i.test(document.body.innerText),
-        { message: 'Retry Sync did not transition case to Synced to Cloud (D1)' }
+        () => /Synced to Cloud/i.test(document.body.innerText) && !/Guest Case Sync Failed/i.test(document.body.innerText),
+        { message: 'Retry Sync did not transition case to Synced to Cloud' }
       );
       const localAfterSync = await page.eval(() => JSON.parse(localStorage.getItem('haq:cases:v1') || '[]'));
       assert.equal(localAfterSync.length, 1, 'Guest case sync must not duplicate cases');
@@ -233,7 +233,7 @@ test('Google Login Pop-up Gate — All Case & Storage Save Actions Require Googl
       await page.fillRole('textbox', 'Brief summary', 'Tracking district food officer verification');
       await page.clickRole('button', 'Save Case');
       await page.waitFor(
-        () => /Ration Card Verification/.test(document.body.innerText) && /Synced to Cloud \(D1\)/i.test(document.body.innerText),
+        () => /Ration Card Verification/.test(document.body.innerText) && /Synced to Cloud/i.test(document.body.innerText),
         { message: 'Signed-in user could not save new case to cloud' }
       );
 

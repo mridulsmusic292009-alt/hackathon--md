@@ -9,6 +9,19 @@ import { discoverAndAssessSchemes } from '../actionCentre/schemeAssistance.js';
 import { discoverVerifiedAuthorities } from '../actionCentre/authorityDiscovery.js';
 import { validateAndCreateReminder } from '../actionCentre/reminders.js';
 
+function safeClientError(err, fallback = 'Unable to process request.') {
+  if (err?.name === 'ZodError' || (Array.isArray(err?.issues) && err.issues.length > 0)) {
+    const first = err.issues?.[0];
+    const field = Array.isArray(first?.path) && first.path.length > 0 ? String(first.path[0]) : '';
+    return field ? `Please enter a valid value for ${field}.` : fallback;
+  }
+  const msg = String(err?.message || '').trim();
+  if (!msg || /sql|d1|sqlite|syntax|stack|enoent|econn|internal/i.test(msg)) {
+    return fallback;
+  }
+  return msg;
+}
+
 export function createActionCentreRouter({ store = getDefaultActionCentreStore() } = {}) {
   const router = express.Router();
 
@@ -60,7 +73,7 @@ export function createActionCentreRouter({ store = getDefaultActionCentreStore()
       });
       return res.json(draft);
     } catch (err) {
-      return res.status(400).json({ error: err?.message || 'Unable to prepare draft' });
+      return res.status(400).json({ error: safeClientError(err, 'Unable to prepare draft.') });
     }
   });
 
@@ -77,7 +90,7 @@ export function createActionCentreRouter({ store = getDefaultActionCentreStore()
       const created = store.createCase(req.citizenOwnerKey, req.body || {});
       return res.status(201).json({ case: created });
     } catch (err) {
-      return res.status(400).json({ error: err?.message || 'Invalid case payload' });
+      return res.status(400).json({ error: safeClientError(err, 'Invalid case details.') });
     }
   });
 
@@ -86,7 +99,7 @@ export function createActionCentreRouter({ store = getDefaultActionCentreStore()
       const synced = store.syncGuestCases(req.citizenOwnerKey, req.body?.cases);
       return res.json(synced);
     } catch (err) {
-      return res.status(400).json({ error: err?.message || 'Invalid guest cases payload' });
+      return res.status(400).json({ error: safeClientError(err, 'Invalid guest cases payload.') });
     }
   });
 
@@ -102,7 +115,7 @@ export function createActionCentreRouter({ store = getDefaultActionCentreStore()
       if (!updated) return res.status(404).json({ error: 'Case not found' });
       return res.json({ case: updated });
     } catch (err) {
-      return res.status(400).json({ error: err?.message || 'Invalid case update' });
+      return res.status(400).json({ error: safeClientError(err, 'Invalid case update.') });
     }
   });
 
@@ -177,7 +190,7 @@ export function createActionCentreRouter({ store = getDefaultActionCentreStore()
       if (!saved) return res.status(404).json({ error: 'Case not found' });
       return res.status(201).json({ reminder: saved });
     } catch (err) {
-      return res.status(err?.statusCode || 400).json({ error: err?.message || 'Invalid reminder payload' });
+      return res.status(err?.statusCode || 400).json({ error: safeClientError(err, 'Invalid reminder details.') });
     }
   });
 

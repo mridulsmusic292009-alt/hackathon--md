@@ -31,8 +31,8 @@ export function SignInPage({ lang, onReturnHome, onGoToCases }: Props) {
       if (!latest?.googleConfigured) {
         setError(
           isHi
-            ? 'Google OAuth अभी सर्वर पर कॉन्फ़िगर नहीं है (Cloudflare Worker में GOOGLE_CLIENT_ID और GOOGLE_CLIENT_SECRET जोड़ें)।'
-            : 'Google OAuth is not configured on this server yet (set GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, and AUTH_SESSION_SECRET).'
+            ? 'Google साइन-इन अभी अस्थायी रूप से उपलब्ध नहीं है। कृपया बाद में पुनः प्रयास करें।'
+            : 'Google sign-in is temporarily unavailable. Please try again later.'
         );
         setBusy(false);
         return;
@@ -64,8 +64,8 @@ export function SignInPage({ lang, onReturnHome, onGoToCases }: Props) {
 
           <p className="haq-auth-muted mt-2 max-w-md text-sm leading-relaxed text-[#334155]">
             {isHi
-              ? 'Cloudflare D1 व्यक्तिगत क्लाउड स्टोरेज में अपने मामले, दस्तावेज़ चेकलिस्ट और ड्राफ्ट सुरक्षित रूप से सहेजने व पुनर्स्थापित करने के लिए Google से साइन इन करें।'
-              : 'To securely save your personal cases, document checklists, and drafts in Cloudflare D1 and access them across devices, please sign in with your Google account.'}
+              ? 'अपने निजी खाते में मामले, दस्तावेज़ चेकलिस्ट और ड्राफ्ट सुरक्षित रूप से सहेजने व पुनर्स्थापित करने के लिए Google से साइन इन करें।'
+              : 'To securely save your personal cases, document checklists, and drafts in your private account and access them across devices, please sign in with your Google account.'}
           </p>
 
           {error ? (

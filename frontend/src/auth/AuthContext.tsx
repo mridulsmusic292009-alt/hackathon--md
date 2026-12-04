@@ -187,8 +187,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setModalLoading(false);
       setModalError(
         modalLang === 'hi'
-          ? 'Google OAuth अभी सर्वर पर कॉन्फ़िगर नहीं है (Cloudflare Worker में GOOGLE_CLIENT_ID और GOOGLE_CLIENT_SECRET जोड़ें)।'
-          : 'Google OAuth is not configured on this server yet (add GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET to Cloudflare Worker secrets).'
+          ? 'Google साइन-इन अभी अस्थायी रूप से उपलब्ध नहीं है। कृपया बाद में पुनः प्रयास करें।'
+          : 'Google sign-in is temporarily unavailable. Please try again later.'
       );
       return;
     }

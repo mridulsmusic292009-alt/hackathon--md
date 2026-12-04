@@ -235,6 +235,19 @@ async function checkRateLimit(request, subPath, db = null) {
   return bucket.count <= limit;
 }
 
+function safeClientError(err, fallback = 'Unable to process request.') {
+  if (err?.name === 'ZodError' || (Array.isArray(err?.issues) && err.issues.length > 0)) {
+    const first = err.issues?.[0];
+    const field = Array.isArray(first?.path) && first.path.length > 0 ? String(first.path[0]) : '';
+    return field ? `Please enter a valid value for ${field}.` : fallback;
+  }
+  const msg = String(err?.message || '').trim();
+  if (!msg || /sql|d1|sqlite|syntax|stack|enoent|econn|internal/i.test(msg)) {
+    return fallback;
+  }
+  return msg;
+}
+
 function json(data, status = 200, extraHeaders = {}) {
   return new Response(JSON.stringify(data), {
     status,
@@ -821,7 +834,7 @@ async function handleApiInner(request, env, url, subPath, method) {
     const sessionSecret = getSessionSecret(env);
     if (!clientId || !clientSecret || !sessionSecret) {
       return json({
-        error: 'Google OAuth is not configured yet. Add GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, and AUTH_SESSION_SECRET to Cloudflare Worker secrets.',
+        error: 'Google sign-in is temporarily unavailable.',
       }, 503);
     }
     const isHttps = url.protocol === 'https:';
@@ -979,7 +992,7 @@ async function handleApiInner(request, env, url, subPath, method) {
         await d1UpsertCase(db, ownerKey, created);
         return json({ case: created }, 201);
       } catch (err) {
-        return json({ error: err?.message || 'Invalid case payload' }, 400);
+        return json({ error: safeClientError(err, 'Invalid case details.') }, 400);
       }
     }
     if (method === 'POST' && subPath === '/action-centre/cases/sync') {
@@ -999,7 +1012,7 @@ async function handleApiInner(request, env, url, subPath, method) {
           cases,
         });
       } catch (err) {
-        return json({ error: err?.message || 'Invalid guest cases payload' }, 400);
+        return json({ error: safeClientError(err, 'Invalid guest cases payload.') }, 400);
       }
     }
     const remMatch = subPath.match(/^\/action-centre\/cases\/([^/]+)\/reminders$/);

@@ -175,7 +175,7 @@ export function createGoogleAuthRouter() {
     const { clientId, clientSecret, sessionSecret } = getGoogleOAuthConfig();
     if (!clientId || !clientSecret || !sessionSecret) {
       return res.status(503).json({
-        error: 'Google OAuth is not configured yet. Add GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, and AUTH_SESSION_SECRET.',
+        error: 'Google sign-in is temporarily unavailable.',
       });
     }
 

@@ -80,12 +80,12 @@ export function getLocalizedApiError(
           : 'Submitted details could not be validated. Please check your entry and try again.';
       case 'unauthorized':
         return isHi
-          ? 'सत्र की समय-सीमा समाप्त हो गई है। कृपया दोबारा लॉगिन करें।'
-          : 'Your session has expired or requires sign-in. Please sign in again.';
+          ? 'अपने सहेजे गए मामले देखने के लिए कृपया साइन इन करें।'
+          : 'Please sign in to access your saved cases.';
       case 'server':
         return isHi
-          ? 'सर्वर में अस्थायी समस्या आई। कृपया थोड़ी देर बाद पुनः प्रयास करें, या आपातकाल में 112 पर कॉल करें।'
-          : 'The Haq server encountered a temporary issue. Please try again shortly, or call 112 in an emergency.';
+          ? 'हम अभी मार्गदर्शन तैयार नहीं कर पाए। कृपया थोड़ी देर बाद पुनः प्रयास करें, या आपातकाल में 112 पर कॉल करें।'
+          : 'We could not generate your guidance right now. Please try again shortly, or call 112 in an emergency.';
       default:
         return isHi ? fallbackHi : fallbackEn;
     }
@@ -265,7 +265,7 @@ function isNonEmptyString(value: unknown): value is string {
 
 export function validateGuideApiResponse(raw: unknown): GuideApiResponse {
   if (!isRecord(raw) || typeof raw.status !== 'string') {
-    throw new HaqApiError('validation', 'Received an unexpected response format from Haq server.');
+    throw new HaqApiError('validation', "We couldn't generate your guidance right now. Please try again.");
   }
 
   if (raw.status === 'emergency') {
@@ -275,7 +275,7 @@ export function validateGuideApiResponse(raw: unknown): GuideApiResponse {
       !Array.isArray(raw.emergency_contacts) ||
       !Array.isArray(raw.immediate_steps)
     ) {
-      throw new HaqApiError('validation', 'Invalid emergency response shape from Haq server.');
+      throw new HaqApiError('validation', "We couldn't load emergency contacts right now. Please call 112 directly.");
     }
     return raw as unknown as GuideApiResponse;
   }
@@ -287,7 +287,7 @@ export function validateGuideApiResponse(raw: unknown): GuideApiResponse {
       !isNonEmptyString(raw.clarifying_question.question) ||
       !Array.isArray(raw.clarifying_question.quick_options)
     ) {
-      throw new HaqApiError('validation', 'Invalid clarification response shape from Haq server.');
+      throw new HaqApiError('validation', "We couldn't generate your guidance right now. Please try again.");
     }
     return raw as unknown as GuideApiResponse;
   }
@@ -312,7 +312,7 @@ export function validateGuideApiResponse(raw: unknown): GuideApiResponse {
       !Array.isArray(raw.sources) ||
       !Array.isArray(raw.limitations)
     ) {
-      throw new HaqApiError('validation', 'Invalid guidance response shape from Haq server.');
+      throw new HaqApiError('validation', "We couldn't generate your guidance right now. Please try again.");
     }
 
     const out = { ...raw } as Record<string, unknown>;
@@ -355,7 +355,7 @@ export function validateGuideApiResponse(raw: unknown): GuideApiResponse {
     return out as unknown as GuidanceResponse;
   }
 
-  throw new HaqApiError('validation', 'Unsupported guidance status returned by Haq server.');
+  throw new HaqApiError('validation', "We couldn't generate your guidance right now. Please try again.");
 }
 
 async function buildHttpError(res: Response, fallbackEn: string): Promise<HaqApiError> {
@@ -564,7 +564,7 @@ export async function searchRetrievalEvidence(
   }
   const raw = (await res.json()) as RetrievalSearchResponse;
   if (!raw || !Array.isArray(raw.evidence)) {
-    throw new HaqApiError('server', 'Unexpected retrieval search format returned by Haq server.');
+    throw new HaqApiError('server', 'We could not load supporting legal passages right now. Please try again.');
   }
   return raw;
 }
@@ -746,7 +746,7 @@ export async function syncGuestCasesToServer(
     { timeoutMs: 12000 }
   );
   if (!res.ok) {
-    throw await buildHttpError(res, 'Could not sync local guest cases to cloud storage.');
+    throw await buildHttpError(res, 'We could not save your local cases right now. Your cases are safe on this device.');
   }
   return (await res.json()) as {
     synced_count: number;
@@ -828,7 +828,7 @@ export async function fetchServerCases(
     { citizenToken, timeoutMs: 10000 }
   );
   if (!res.ok) {
-    throw await buildHttpError(res, 'Could not load citizen cases from server.');
+    throw await buildHttpError(res, 'Please sign in to access your saved cases.');
   }
   const json = (await res.json()) as { cases?: Array<Record<string, unknown>> };
   return Array.isArray(json?.cases) ? json.cases : [];

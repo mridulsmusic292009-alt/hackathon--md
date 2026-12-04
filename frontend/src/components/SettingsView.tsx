@@ -291,7 +291,7 @@ export function SettingsView({
           <div className="space-y-2">
             <p className="flex items-center gap-2 text-sm font-bold text-[var(--haq-ink)]">
               <Volume2 className="h-4 w-4 shrink-0 text-[var(--haq-ink-muted)]" strokeWidth={1.85} aria-hidden="true" />
-              <span>{isHi ? 'आवाज़ प्लेबैक (TTS)' : 'Voice Playback (TTS)'}</span>
+              <span>{isHi ? 'सुनकर समझें' : 'Read Aloud'}</span>
             </p>
             {speechSupported ? (
               <Button
@@ -474,11 +474,11 @@ export function SettingsView({
             label={
               webSpeechAdapter.isRecognitionSupported()
                 ? isHi
-                  ? 'ब्राउज़र माइक समर्थित'
-                  : 'Browser STT ready'
+                  ? 'माइक तैयार है'
+                  : 'Voice input ready'
                 : isHi
-                  ? 'ब्राउज़र STT अनुपलब्ध (टाइपिंग सक्रिय)'
-                  : 'Browser STT unavailable (typing active)'
+                  ? 'माइक उपलब्ध नहीं (टाइपिंग सक्रिय)'
+                  : 'Voice input unavailable (typing active)'
             }
           />
           {voiceReport && (
@@ -487,7 +487,9 @@ export function SettingsView({
               tone={voiceReport.adapters.bhashini_ulca.configured ? 'info' : 'neutral'}
               label={
                 voiceReport.adapters.bhashini_ulca.configured
-                  ? 'BHASHINI ULCA configured'
+                  ? isHi
+                    ? 'भारतीय भाषा आवाज़ सहायता सक्रिय'
+                    : 'Enhanced Indian voice support active'
                   : isHi
                     ? 'ऑडियो रिकॉर्डिंग सेव नहीं होती'
                     : 'No voice recordings stored'
@@ -515,18 +517,18 @@ export function SettingsView({
           </li>
           <li>
             {isHi
-              ? 'हक़ का सर्वर आपकी बातचीत डेटाबेस में सेव नहीं करता (स्टेटलेस प्रोसेसिंग; live AI पर store: false लागू है)।'
-              : 'Haq server is stateless and does not store citizen conversations in any permanent database (store: false on Gemini Live).'}
+              ? 'हक़ आपकी बातचीत किसी सर्वर डेटाबेस में सेव नहीं करता।'
+              : 'Haq does not store your conversations on any server database.'}
           </li>
           <li>
             {isHi
-              ? 'आधार, फोन, OTP, पैन, बैंक खाता, ईमेल व पिन कोड वाले पते बाहरी Gemini AI कॉल से पहले हटाए (redact) जाते हैं।'
-              : 'Sensitive identifiers (Aadhaar, phone, OTP, PAN, bank account, email, PIN-code address) are redacted before external AI calls.'}
+              ? 'आधार, फोन, OTP, पैन, बैंक खाता, ईमेल व पिन कोड वाले पते बाहरी AI सहायता से पहले हटाए जाते हैं।'
+              : 'Sensitive identifiers (Aadhaar, phone, OTP, PAN, bank account, email, PIN-code address) are redacted before external AI processing.'}
           </li>
           <li>
             {isHi
-              ? `"मेरे मामले", टाइमलाइन, चेकलिस्ट, रिमाइंडर और प्राथमिकताएं केवल इसी डिवाइस के ब्राउज़र में सहेजी जाती हैं (${persistentStorage ? 'localStorage सक्रिय' : 'अस्थायी मेमोरी मोड'})। ब्राउज़र स्टोरेज एन्क्रिप्टेड नहीं है।`
-              : `Saved cases, timelines, checklists, reminders, and UI preferences stay locally in this browser (${persistentStorage ? 'localStorage active' : 'in-memory fallback'}). Browser storage is not encrypted.`}
+              ? `"मेरे मामले", टाइमलाइन, चेकलिस्ट, रिमाइंडर और प्राथमिकताएं केवल इसी डिवाइस के ब्राउज़र में सहेजी जाती हैं (${persistentStorage ? 'इस डिवाइस पर सहेजा जाता है' : 'अस्थायी मेमोरी मोड'})। ब्राउज़र स्टोरेज एन्क्रिप्टेड नहीं है।`
+              : `Saved cases, timelines, checklists, reminders, and UI preferences stay in this browser (${persistentStorage ? 'saved on this device' : 'temporary in-memory mode'}). Browser storage is not encrypted.`}
           </li>
         </ul>
       </InfoPanel>
@@ -556,11 +558,11 @@ export function SettingsView({
               label={
                 health.ai_mode === 'gemini_live'
                   ? isHi
-                    ? 'AI मोड: Gemini Live (सक्रिय)'
-                    : 'AI Mode: Gemini Live'
+                    ? 'लाइव कानूनी मार्गदर्शन सक्रिय'
+                    : 'Live Legal Guidance Active'
                   : isHi
-                    ? 'AI मोड: स्थानीय ज्ञान-कोष'
-                    : 'AI Mode: Local Fallback'
+                    ? 'स्थानीय सत्यापित मार्गदर्शन सक्रिय'
+                    : 'Verified Local Guidance Active'
               }
             />
           )}
