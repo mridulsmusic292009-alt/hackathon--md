@@ -1,6 +1,7 @@
 import type {
   ActionCentreAuthoritiesResponse,
   ActionIntent,
+  AllIndiaCoverageReport,
   ChecklistItem,
   DirectoryContact,
   DomainInfo,
@@ -11,17 +12,31 @@ import type {
   HealthResponse,
   JurisdictionRegistryItem,
   LegalSourceDetail,
+  MultilingualSupportReport,
+  PaginatedJurisdictionsResponse,
   PreparedDraftResponse,
   ResponseMode,
   RetrievalSearchResponse,
   SchemeAssistResponse,
   UILanguage,
+  VoiceCapabilitiesReport,
 } from '../types';
 
-const API_BASE = '/api/v1';
-const DEFAULT_TIMEOUT_MS = 30000;
+export function getApiBaseUrl(): string {
+  const env = import.meta.env as Record<string, string | boolean | undefined>;
+  const configured = typeof env?.VITE_API_BASE_URL === 'string' ? env.VITE_API_BASE_URL.trim() : '';
+  if (!configured) return '/api/v1';
+  const trimmed = configured.replace(/\/+$/, '');
+  return trimmed.endsWith('/api/v1') ? trimmed : `${trimmed}/api/v1`;
+}
 
-export type HaqApiErrorCode = 'timeout' | 'network' | 'server' | 'validation' | 'unknown';
+const API_BASE = getApiBaseUrl();
+const DEFAULT_TIMEOUT_MS = 30000;
+const PUBLIC_CACHE_TTL_MS = 300000;
+// Strictly public, non-PII static metadata cache only (never store private citizen cases, drafts, or guidance)
+const publicStaticCache = new Map<string, { expiresAt: number; data: unknown }>();
+
+export type HaqApiErrorCode = 'timeout' | 'network' | 'server' | 'validation' | 'unauthorized' | 'unknown';
 
 export class HaqApiError extends Error {
   readonly code: HaqApiErrorCode;
@@ -63,6 +78,10 @@ export function getLocalizedApiError(
         return isHi
           ? 'दी गई जानकारी अधूरी या अमान्य है। कृपया अपनी समस्या स्पष्ट शब्दों में लिखकर पुनः भेजें।'
           : 'Submitted details could not be validated. Please check your entry and try again.';
+      case 'unauthorized':
+        return isHi
+          ? 'सत्र की समय-सीमा समाप्त हो गई है। कृपया दोबारा लॉगिन करें।'
+          : 'Your session has expired or requires sign-in. Please sign in again.';
       case 'server':
         return isHi
           ? 'सर्वर में अस्थायी समस्या आई। कृपया थोड़ी देर बाद पुनः प्रयास करें, या आपातकाल में 112 पर कॉल करें।'
@@ -130,6 +149,7 @@ async function fetchWithTimeout(
   try {
     return await fetch(url, {
       ...options,
+      credentials: options.credentials ?? 'include',
       signal: controller.signal,
     });
   } catch (err) {
@@ -339,11 +359,45 @@ export function validateGuideApiResponse(raw: unknown): GuideApiResponse {
 }
 
 async function buildHttpError(res: Response, fallbackEn: string): Promise<HaqApiError> {
-  const body = (await res.json().catch(() => ({}))) as { error?: unknown };
-  const detail = typeof body.error === 'string' ? body.error : undefined;
+  const body = (await res.json().catch(() => ({}))) as { error?: unknown; message?: unknown };
+  const detail =
+    typeof body.message === 'string' && body.message.trim()
+      ? body.message.trim()
+      : typeof body.error === 'string'
+        ? body.error
+        : undefined;
   const code: HaqApiErrorCode =
-    res.status === 400 || res.status === 422 ? 'validation' : 'server';
+    res.status === 401 || res.status === 403
+      ? 'unauthorized'
+      : res.status === 400 || res.status === 422
+        ? 'validation'
+        : 'server';
   return new HaqApiError(code, detail || fallbackEn, { status: res.status, detail });
+}
+
+async function buildCitizenHeaders(opts?: { json?: boolean }): Promise<Record<string, string>> {
+  const headers: Record<string, string> = {};
+  if (opts?.json) headers['Content-Type'] = 'application/json';
+  return headers;
+}
+
+async function fetchWithCitizenAuth(
+  url: string,
+  init: RequestInit & { signal?: AbortSignal } = {},
+  opts?: { citizenToken?: string; timeoutMs?: number }
+): Promise<Response> {
+  const authHeaders = await buildCitizenHeaders({
+    json: Boolean(init.body),
+  });
+  const mergedHeaders = new Headers(init.headers);
+  for (const [k, v] of Object.entries(authHeaders)) {
+    if (!mergedHeaders.has(k)) mergedHeaders.set(k, v);
+  }
+  return fetchWithTimeout(
+    url,
+    { ...init, headers: mergedHeaders, credentials: 'same-origin' },
+    opts?.timeoutMs ?? 15000
+  );
 }
 
 export async function requestGuidance(
@@ -588,14 +642,12 @@ export async function prepareActionCentreDraft(
   opts?: { signal?: AbortSignal; citizenToken?: string }
 ): Promise<PreparedDraftResponse> {
   const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-  if (opts?.citizenToken && opts.citizenToken.length >= 16) {
-    headers['x-citizen-token'] = opts.citizenToken;
-  }
   const res = await fetchWithTimeout(
     `${API_BASE}/action-centre/drafts/prepare`,
     {
       method: 'POST',
       headers,
+      credentials: 'same-origin',
       body: JSON.stringify(payload),
       signal: opts?.signal,
     },
@@ -611,6 +663,7 @@ export async function syncCreateServerCase(
   payload: {
     title: string;
     problem_summary: string;
+    client_case_id?: string;
     jurisdiction?: {
       level: string;
       state: string | null;
@@ -619,20 +672,16 @@ export async function syncCreateServerCase(
     };
     user_notes?: string[];
   },
-  citizenToken: string
+  citizenToken?: string
 ): Promise<string | null> {
   try {
-    const res = await fetchWithTimeout(
+    const res = await fetchWithCitizenAuth(
       `${API_BASE}/action-centre/cases`,
       {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'x-citizen-token': citizenToken,
-        },
         body: JSON.stringify(payload),
       },
-      8000
+      { citizenToken, timeoutMs: 8000 }
     );
     if (!res.ok) return null;
     const json = (await res.json()) as { case?: { case_id?: string } };
@@ -642,23 +691,84 @@ export async function syncCreateServerCase(
   }
 }
 
+export async function syncGuestCasesToServer(
+  guestCases: Array<{
+    id: string;
+    server_case_id?: string;
+    title: string;
+    summary: string;
+    jurisdiction_state?: string | null;
+    jurisdiction_district?: string | null;
+    checklist?: Array<{
+      id: string;
+      label: string;
+      why_needed?: string;
+      requirement_level?: string;
+      status?: string;
+      obtained_from?: string;
+    }>;
+    user_notes?: string[];
+  }>
+): Promise<{
+  synced_count: number;
+  skipped_count: number;
+  results: Array<{ client_case_id?: string; case_id?: string; status?: string }>;
+  cases: Array<Record<string, unknown>>;
+}> {
+  const payload = guestCases.slice(0, 25).map((c) => ({
+    client_case_id: c.id,
+    server_case_id: c.server_case_id || undefined,
+    title: c.title?.trim() || 'Citizen Guidance Case',
+    problem_summary: c.summary?.trim() || c.title?.trim() || 'Citizen Guidance Case',
+    jurisdiction: {
+      level: c.jurisdiction_state && c.jurisdiction_state !== 'central' ? 'state' : 'central',
+      state: c.jurisdiction_state || null,
+      district: c.jurisdiction_district || null,
+      jurisdiction_code: c.jurisdiction_state || 'IN-CENTRAL',
+    },
+    document_checklist: (c.checklist || []).map((item) => ({
+      doc_id: item.id,
+      label: item.label,
+      description: item.why_needed || '',
+      requirement_type: item.requirement_level === 'source_specified' ? 'required' : 'optional',
+      status: item.status === 'available' ? 'have' : item.status === 'not_applicable' ? 'have' : 'missing',
+      user_note: item.obtained_from || '',
+    })),
+    user_notes: Array.isArray(c.user_notes) ? c.user_notes : [],
+  }));
+
+  const res = await fetchWithCitizenAuth(
+    `${API_BASE}/action-centre/cases/sync`,
+    {
+      method: 'POST',
+      body: JSON.stringify({ cases: payload }),
+    },
+    { timeoutMs: 12000 }
+  );
+  if (!res.ok) {
+    throw await buildHttpError(res, 'Could not sync local guest cases to cloud storage.');
+  }
+  return (await res.json()) as {
+    synced_count: number;
+    skipped_count: number;
+    results: Array<{ client_case_id?: string; case_id?: string; status?: string }>;
+    cases: Array<Record<string, unknown>>;
+  };
+}
+
 export async function syncUpdateServerCase(
   serverCaseId: string,
   patch: Record<string, unknown>,
-  citizenToken: string
+  citizenToken?: string
 ): Promise<void> {
   try {
-    await fetchWithTimeout(
+    await fetchWithCitizenAuth(
       `${API_BASE}/action-centre/cases/${encodeURIComponent(serverCaseId)}`,
       {
         method: 'PATCH',
-        headers: {
-          'Content-Type': 'application/json',
-          'x-citizen-token': citizenToken,
-        },
         body: JSON.stringify(patch),
       },
-      8000
+      { citizenToken, timeoutMs: 8000 }
     );
   } catch {
     // Best-effort mirror; local storage remains primary
@@ -667,16 +777,13 @@ export async function syncUpdateServerCase(
 
 export async function syncDeleteServerCase(
   serverCaseId: string,
-  citizenToken: string
+  citizenToken?: string
 ): Promise<void> {
   try {
-    await fetchWithTimeout(
+    await fetchWithCitizenAuth(
       `${API_BASE}/action-centre/cases/${encodeURIComponent(serverCaseId)}`,
-      {
-        method: 'DELETE',
-        headers: { 'x-citizen-token': citizenToken },
-      },
-      8000
+      { method: 'DELETE' },
+      { citizenToken, timeoutMs: 8000 }
     );
   } catch {
     // Best-effort mirror
@@ -692,25 +799,131 @@ export async function syncCreateServerReminder(
     source_id?: string | null;
     notes?: string;
   },
-  citizenToken: string
+  citizenToken?: string
 ): Promise<string | null> {
   try {
-    const res = await fetchWithTimeout(
+    const res = await fetchWithCitizenAuth(
       `${API_BASE}/action-centre/cases/${encodeURIComponent(serverCaseId)}/reminders`,
       {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'x-citizen-token': citizenToken,
-        },
         body: JSON.stringify(payload),
       },
-      8000
+      { citizenToken, timeoutMs: 8000 }
     );
     if (!res.ok) return null;
     const json = (await res.json()) as { reminder?: { reminder_id?: string } };
     return json?.reminder?.reminder_id ?? null;
   } catch {
     return null;
+  }
+}
+
+export async function fetchServerCases(
+  citizenToken?: string,
+  opts?: { signal?: AbortSignal }
+): Promise<Array<Record<string, unknown>>> {
+  const res = await fetchWithCitizenAuth(
+    `${API_BASE}/action-centre/cases`,
+    { signal: opts?.signal },
+    { citizenToken, timeoutMs: 10000 }
+  );
+  if (!res.ok) {
+    throw await buildHttpError(res, 'Could not load citizen cases from server.');
+  }
+  const json = (await res.json()) as { cases?: Array<Record<string, unknown>> };
+  return Array.isArray(json?.cases) ? json.cases : [];
+}
+
+// Part 6A All-India Expansion, Multilingual, Voice & Public-Safe Low-Bandwidth Endpoints (/api/v1/expansion/*)
+
+async function fetchPublicCachedJson<T>(url: string, signal?: AbortSignal): Promise<T> {
+  const now = Date.now();
+  const cached = publicStaticCache.get(url);
+  if (cached && cached.expiresAt > now) {
+    return cached.data as T;
+  }
+  const res = await fetchWithTimeout(url, { signal }, 15000);
+  if (!res.ok) {
+    throw await buildHttpError(res, 'Could not load public Haq metadata.');
+  }
+  const data = (await res.json()) as T;
+  publicStaticCache.set(url, { expiresAt: now + PUBLIC_CACHE_TTL_MS, data });
+  return data;
+}
+
+export async function fetchExpansionCoverage(
+  opts?: { signal?: AbortSignal }
+): Promise<AllIndiaCoverageReport> {
+  return fetchPublicCachedJson<AllIndiaCoverageReport>(`${API_BASE}/expansion/coverage`, opts?.signal);
+}
+
+export async function fetchExpansionJurisdictions(
+  params?: { page?: number; page_size?: number; compact?: boolean },
+  opts?: { signal?: AbortSignal }
+): Promise<PaginatedJurisdictionsResponse> {
+  const sp = new URLSearchParams();
+  sp.set('page', String(params?.page ?? 1));
+  sp.set('page_size', String(params?.page_size ?? 12));
+  sp.set('compact', params?.compact === false ? 'false' : 'true');
+  return fetchPublicCachedJson<PaginatedJurisdictionsResponse>(
+    `${API_BASE}/expansion/jurisdictions?${sp.toString()}`,
+    opts?.signal
+  );
+}
+
+export async function fetchExpansionLanguages(
+  opts?: { signal?: AbortSignal }
+): Promise<MultilingualSupportReport> {
+  return fetchPublicCachedJson<MultilingualSupportReport>(`${API_BASE}/expansion/languages`, opts?.signal);
+}
+
+export async function fetchVoiceCapabilities(
+  opts?: { signal?: AbortSignal }
+): Promise<VoiceCapabilitiesReport> {
+  return fetchPublicCachedJson<VoiceCapabilitiesReport>(`${API_BASE}/expansion/voice/capabilities`, opts?.signal);
+}
+
+export interface CloudflareAuthStatus {
+  authenticated: boolean;
+  googleConfigured: boolean;
+  user: {
+    sub: string;
+    email: string | null;
+    name: string | null;
+    picture: string | null;
+  } | null;
+}
+
+export function getGoogleAuthStartUrl(opts?: {
+  returnTo?: string;
+  mode?: 'popup' | 'redirect';
+}): string {
+  const sp = new URLSearchParams();
+  if (opts?.returnTo) sp.set('return_to', opts.returnTo);
+  if (opts?.mode) sp.set('mode', opts.mode);
+  const qs = sp.toString();
+  return `${API_BASE}/auth/google/start${qs ? `?${qs}` : ''}`;
+}
+
+export async function fetchCloudflareAuthMe(signal?: AbortSignal): Promise<CloudflareAuthStatus | null> {
+  try {
+    const res = await fetchWithTimeout(`${API_BASE}/auth/me`, { signal, credentials: 'same-origin' }, 8000);
+    if (!res.ok) return null;
+    return (await res.json()) as CloudflareAuthStatus;
+  } catch {
+    return null;
+  }
+}
+
+export async function logoutCloudflareAuth(): Promise<boolean> {
+  try {
+    const res = await fetchWithTimeout(
+      `${API_BASE}/auth/logout`,
+      { method: 'POST', credentials: 'same-origin' },
+      8000
+    );
+    return res.ok;
+  } catch {
+    return false;
   }
 }

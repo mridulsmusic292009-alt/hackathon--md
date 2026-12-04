@@ -26,8 +26,11 @@ import {
   runScheduledSyncCycle,
 } from '../knowledge/ingestion.js';
 import { getAIProvider } from '../ai/provider.js';
+import { requireAdminAuth } from '../collection/security.js';
 import { createAdminCollectionRouter } from './adminCollection.js';
 import { createActionCentreRouter } from './actionCentre.js';
+import { createExpansionRouter } from './expansion.js';
+import { createGoogleAuthRouter } from './googleAuth.js';
 import { createRetrievalPlanner } from '../retrieval/planner.js';
 import { createHybridRetriever } from '../retrieval/hybridSearch.js';
 import { createPassageRetriever } from '../retrieval/passageRetriever.js';
@@ -303,7 +306,7 @@ apiRouter.get('/knowledge/sources', (req, res) => {
   res.json({ total: sources.length, sources });
 });
 
-apiRouter.post('/knowledge/sources', (req, res) => {
+apiRouter.post('/knowledge/sources', requireAdminAuth, (req, res) => {
   const parsed = ManualSourceSchema.safeParse(req.body || {});
   if (!parsed.success) {
     return res.status(400).json({
@@ -362,13 +365,13 @@ apiRouter.post('/knowledge/discover', async (req, res) => {
   return res.json(discovery);
 });
 
-apiRouter.post('/knowledge/ingest/run', async (req, res) => {
+apiRouter.post('/knowledge/ingest/run', requireAdminAuth, async (req, res) => {
   const dryRun = req.body?.dry_run !== false;
   const summary = await runScheduledSyncCycle({ dryRun });
   return res.json(summary);
 });
 
-apiRouter.get('/knowledge/ingest/status', (_req, res) => {
+apiRouter.get('/knowledge/ingest/status', requireAdminAuth, (_req, res) => {
   res.json(getIngestionStatus());
 });
 
@@ -542,3 +545,9 @@ apiRouter.post('/decision/analyze', async (req, res) => {
 
 // Part 5A Citizen Action Centre Routes (/api/v1/action-centre/*)
 apiRouter.use('/action-centre', createActionCentreRouter());
+
+// Part 6A All-India Expansion, Multilingual, Voice & Readiness Routes (/api/v1/expansion/*)
+apiRouter.use('/expansion', createExpansionRouter());
+
+// Web Google OAuth Session Routes (/api/v1/auth/*)
+apiRouter.use('/auth', createGoogleAuthRouter());

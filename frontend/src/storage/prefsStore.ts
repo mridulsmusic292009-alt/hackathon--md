@@ -8,6 +8,8 @@ export const DEFAULT_UI_PREFS: UIPrefs = {
   highContrast: false,
   textScale: 'normal',
   locationChoice: 'uttar_pradesh',
+  districtChoice: '',
+  localAuthorityTier: '',
   responseMode: 'detailed',
 };
 
@@ -45,6 +47,14 @@ export function loadUIPrefs(): UIPrefs {
     locationChoice: isValidLocationChoice(record.locationChoice)
       ? record.locationChoice.trim()
       : DEFAULT_UI_PREFS.locationChoice,
+    districtChoice:
+      typeof record.districtChoice === 'string' && record.districtChoice.trim().length <= 80
+        ? record.districtChoice.trim()
+        : '',
+    localAuthorityTier:
+      typeof record.localAuthorityTier === 'string' && record.localAuthorityTier.trim().length <= 40
+        ? record.localAuthorityTier.trim()
+        : '',
     responseMode:
       typeof record.responseMode === 'string' &&
       VALID_MODES.has(record.responseMode as ResponseMode)

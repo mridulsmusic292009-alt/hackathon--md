@@ -185,7 +185,7 @@ export function AccessibilityBar({
 
         {/* Band 1 (Desktop): Warm Saffron-Ivory GIGW Utility Strip (PM-KISAN light top-bar pattern) */}
         <div className="hidden border-b border-[var(--haq-border)] bg-[var(--haq-surface-muted)] text-[var(--haq-ink)] md:block">
-          <div className="mx-auto flex h-[34px] max-w-7xl items-center justify-between gap-4 px-6 text-xs">
+          <div className="mx-auto flex min-h-[34px] max-w-7xl flex-wrap items-center justify-between gap-x-4 gap-y-1 px-6 py-1 text-xs">
             <p className="inline-flex items-center gap-2 font-semibold">
               <TricolourRibbonIcon />
               <span>
@@ -198,11 +198,11 @@ export function AccessibilityBar({
             <div
               role="group"
               aria-label={isHi ? 'सुगम्यता और भाषा उपकरण' : 'Accessibility and language tools'}
-              className="flex items-center gap-2 font-semibold"
+              className="flex shrink-0 items-center gap-2 font-semibold"
             >
               <a
                 href="#main-content"
-                className="px-1 py-0.5 text-[var(--haq-info)] underline-offset-2 hover:underline"
+                className="whitespace-nowrap px-1 py-0.5 text-[var(--haq-info)] underline-offset-2 hover:underline"
               >
                 {isHi ? 'मुख्य सामग्री पर जाएं' : 'Skip to main content'}
               </a>

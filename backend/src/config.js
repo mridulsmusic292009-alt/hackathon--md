@@ -28,12 +28,9 @@ export const config = Object.freeze({
   bhashiniUserId: (process.env.BHASHINI_USER_ID || '').trim(),
   bhashiniEndpoint: (process.env.BHASHINI_ENDPOINT || 'https://dhruva-api.bhashini.gov.in/services/inference/pipeline').trim(),
   databaseUrl: (process.env.DATABASE_URL || '').trim(),
-  firebaseProjectId: (process.env.FIREBASE_PROJECT_ID || process.env.GCLOUD_PROJECT || '').trim(),
-  firebaseStorageBucket: (process.env.FIREBASE_STORAGE_BUCKET || '').trim(),
-  firebaseAuthRequired: process.env.FIREBASE_AUTH_REQUIRED === 'true',
-  schedulerSecret: (process.env.FIREBASE_SCHEDULER_SECRET || '').trim(),
-  appCheckEnforced: process.env.FIREBASE_APP_CHECK_ENFORCED === 'true',
-  documentRetentionDays: Number(process.env.HAQ_DOCUMENT_RETENTION_DAYS || 365),
+  googleClientId: (process.env.GOOGLE_CLIENT_ID || '').trim(),
+  googleClientSecret: (process.env.GOOGLE_CLIENT_SECRET || '').trim(),
+  authSessionSecret: (process.env.AUTH_SESSION_SECRET || process.env.HAQ_ADMIN_TOKEN || '').trim(),
 });
 
 export function getGeminiApiKey() {

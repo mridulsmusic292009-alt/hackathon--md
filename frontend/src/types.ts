@@ -9,7 +9,7 @@ export type ActionIntent =
   | 'add_detail'
   | 'translate';
 export type ResponseMode = 'simple' | 'detailed' | 'quick_action';
-export type NavTab = 'home' | 'cases' | 'documents' | 'directory' | 'sources' | 'settings';
+export type NavTab = 'home' | 'cases' | 'documents' | 'directory' | 'sources' | 'settings' | 'signin';
 export type OrchestrationAction =
   | 'answer_with_verified_info'
   | 'search_existing_rag'
@@ -694,6 +694,8 @@ export interface UIPrefs {
   highContrast: boolean;
   textScale: TextScale;
   locationChoice: string;
+  districtChoice?: string;
+  localAuthorityTier?: string;
   responseMode: ResponseMode;
 }
 
@@ -863,4 +865,85 @@ export interface SavedCitizenDraft {
   submission_instructions: string;
   source_ids: string[];
   updated_at: string;
+}
+
+export type StateCoverageStatus =
+  | 'not_researched'
+  | 'sources_identified'
+  | 'sources_collected'
+  | 'processing'
+  | 'awaiting_verification'
+  | 'partially_covered'
+  | 'verified_for_specified_subjects'
+  | 'periodic_review_required';
+
+export type LocalAuthorityTier =
+  | 'district'
+  | 'municipal'
+  | 'panchayat'
+  | 'state_department'
+  | 'public_authority'
+  | 'court_tribunal';
+
+export interface JurisdictionCoverageItem {
+  jurisdiction_code: string;
+  name_en: string;
+  level: string;
+  status: StateCoverageStatus;
+  state_verified: boolean;
+  verified_sources_count: number;
+  collected_unverified_count: number;
+  directory_contacts_count: number;
+  supported_subjects: string[];
+  has_state_package?: boolean;
+  registered_provider_id?: string | null;
+  official_portal_url: string | null;
+}
+
+export interface AllIndiaCoverageReport {
+  generated_at: string;
+  total_tracked_jurisdictions: number;
+  verified_jurisdictions_count: number;
+  verified_jurisdiction_codes: string[];
+  pan_india_fully_verified: boolean;
+  local_governance_tiers: string[];
+  status_breakdown: Record<string, number>;
+  jurisdictions: JurisdictionCoverageItem[];
+}
+
+export interface PaginatedJurisdictionsResponse {
+  low_bandwidth_mode: boolean;
+  cache_policy: 'public_safe_only' | 'private_no_store';
+  retry_recommended_on_network_drop: boolean;
+  page: number;
+  page_size: number;
+  total: number;
+  total_pages: number;
+  items: Array<JurisdictionRegistryItem & { coverage?: JurisdictionCoverageItem }>;
+}
+
+export interface SupportedLanguageInfo {
+  code: string;
+  name: string;
+  script: string;
+  support_tier: 'full_verified' | 'retrieval_assisted';
+}
+
+export interface MultilingualSupportReport {
+  evaluated_at: string;
+  total_supported_languages: number;
+  languages: SupportedLanguageInfo[];
+  full_verified_count: number;
+  retrieval_assisted_count: number;
+  honest_note: string;
+}
+
+export interface VoiceCapabilitiesReport {
+  adapters: {
+    browser_web_speech: { stt: boolean; tts: boolean };
+    bhashini_ulca: { configured: boolean };
+    typed_fallback: { always_available: boolean };
+  };
+  stores_voice_recordings: boolean;
+  default_fallback: string;
 }

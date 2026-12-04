@@ -362,3 +362,77 @@ export function deleteSavedDraft(draftId: string): SavedCitizenDraft[] {
   writeLocalJson(DRAFTS_KEY, next);
   return next;
 }
+
+export function markCasesSyncedFromResults(
+  results: Array<{ client_case_id?: string; case_id?: string }>
+): CitizenCase[] {
+  if (!Array.isArray(results) || results.length === 0) return listCases();
+  const byClientId = new Map<string, string>();
+  for (const r of results) {
+    if (r?.client_case_id && r?.case_id) {
+      byClientId.set(r.client_case_id, r.case_id);
+    }
+  }
+  if (byClientId.size === 0) return listCases();
+  const existing = listCases();
+  let changed = false;
+  const next = existing.map((c) => {
+    const matchedServerId = byClientId.get(c.id);
+    if (matchedServerId && c.server_case_id !== matchedServerId) {
+      changed = true;
+      return { ...c, server_case_id: matchedServerId };
+    }
+    return c;
+  });
+  return changed ? saveCases(next) : existing;
+}
+
+export function mergeServerCases(serverRecords: Array<Record<string, unknown>>): CitizenCase[] {
+  if (!Array.isArray(serverRecords) || serverRecords.length === 0) return listCases();
+  const existing = listCases();
+  const byServerId = new Map<string, CitizenCase>();
+  const byLocalId = new Map<string, number>();
+  existing.forEach((c, idx) => {
+    if (c.server_case_id) byServerId.set(c.server_case_id, c);
+    byLocalId.set(c.id, idx);
+  });
+  let changed = false;
+  const merged = [...existing];
+  for (const raw of serverRecords) {
+    const serverId = typeof raw.case_id === 'string' ? raw.case_id : '';
+    if (!serverId || byServerId.has(serverId)) continue;
+    const clientId = typeof raw.client_case_id === 'string' ? raw.client_case_id : '';
+    const existingIdx = clientId ? byLocalId.get(clientId) : undefined;
+    if (existingIdx !== undefined) {
+      const updatedLocal = { ...merged[existingIdx], server_case_id: serverId };
+      merged[existingIdx] = updatedLocal;
+      byServerId.set(serverId, updatedLocal);
+      changed = true;
+      continue;
+    }
+    const now = new Date().toISOString();
+    const mapped: CitizenCase = {
+      id: clientId || makeId('case'),
+      server_case_id: serverId,
+      title: typeof raw.title === 'string' && raw.title.trim() ? raw.title : 'Saved Case',
+      summary: typeof raw.problem_summary === 'string' ? raw.problem_summary : '',
+      status: 'new',
+      jurisdiction_state: typeof raw.jurisdiction_code === 'string' ? raw.jurisdiction_code : null,
+      jurisdiction_district: null,
+      jurisdiction_verified: true,
+      language: 'en',
+      domains: Array.isArray(raw.domains) ? raw.domains.map(String) : ['general'],
+      sub_issues: Array.isArray(raw.sub_issues) ? raw.sub_issues.map(String) : [],
+      created_at: typeof raw.created_at === 'string' ? raw.created_at : now,
+      updated_at: typeof raw.updated_at === 'string' ? raw.updated_at : now,
+      timeline: [],
+      checklist: [],
+      reminders: [],
+      user_notes: Array.isArray(raw.user_notes) ? raw.user_notes.map(String) : [],
+    };
+    merged.unshift(mapped);
+    byServerId.set(serverId, mapped);
+    changed = true;
+  }
+  return changed ? saveCases(merged) : existing;
+}

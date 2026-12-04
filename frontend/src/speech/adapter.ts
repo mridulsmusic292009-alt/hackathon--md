@@ -40,7 +40,7 @@ interface BrowserSpeechRecognition {
 }
 
 let activeSpeechSeq = 0;
-let activeWatchdog: ReturnType<typeof setInterval> | null = null;
+let activeWatchdog: number | null = null;
 
 function clearSpeechWatchdog(): void {
   if (activeWatchdog !== null) {

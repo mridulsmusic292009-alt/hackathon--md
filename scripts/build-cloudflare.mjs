@@ -39,7 +39,7 @@ const cloudflareShimsPlugin = {
     }));
     build.onResolve({ filter: /^(node:)?fs$/ }, () => ({ path: fsShimPath }));
     build.onResolve(
-      { filter: /^((node:)?fs\/promises|pg|dotenv|firebase-admin(\/.*)?)$/ },
+      { filter: /^((node:)?fs\/promises|pg|dotenv)$/ },
       () => ({ path: emptyShimPath })
     );
   },

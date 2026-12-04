@@ -40,6 +40,7 @@ const CaseCreateSchema = z.object({
   important_dates: z.array(z.object({ label: z.string().min(1).max(120), date: z.string().min(4).max(30) })).max(20).optional().default([]),
   source_references: z.array(z.string().min(1).max(120)).max(30).optional().default([]),
   user_notes: z.array(z.string().min(1).max(1000)).max(30).optional().default([]),
+  client_case_id: z.string().trim().min(1).max(120).optional(),
 });
 
 export function hashOwnerToken(rawToken) {
@@ -110,6 +111,7 @@ export class ActionCentreStore {
       source_references: parsed.source_references,
       user_notes: parsed.user_notes,
       reminders: [],
+      ...(parsed.client_case_id ? { client_case_id: parsed.client_case_id } : {}),
       retention_policy: 'ephemeral_session_only',
       sensitive_uploads_stored: false,
     };
@@ -396,6 +398,102 @@ export class ActionCentreStore {
     if (c.reminders.length === before) return { not_found_reminder: true };
     c.updated_at = new Date().toISOString();
     return { deleted: true };
+  }
+
+  /**
+   * Idempotently syncs guest local cases into an authenticated citizen's store.
+   * Always mints server case IDs so client IDs cannot collide across owners.
+   */
+  syncGuestCases(ownerKey, rawCases = [], existingCases = null) {
+    if (!ownerKey) throw new Error('ownerKey is required');
+    if (!Array.isArray(rawCases)) {
+      throw new Error('cases must be an array');
+    }
+    if (rawCases.length > 25) {
+      throw new Error('Maximum 25 guest cases per sync request');
+    }
+
+    const current = Array.isArray(existingCases) ? existingCases : this.listCases(ownerKey);
+    const byCaseId = new Map(current.map((c) => [c.case_id, c]));
+    const byClientId = new Map(
+      current
+        .filter((c) => c.client_case_id)
+        .map((c) => [c.client_case_id, c]),
+    );
+
+    const upserted = [];
+    const results = [];
+    let syncedCount = 0;
+    let skippedCount = 0;
+
+    for (const raw of rawCases) {
+      if (!raw || typeof raw !== 'object') continue;
+      const clientCaseId = String(raw.client_case_id || raw.id || '').trim().slice(0, 120);
+      const serverCaseId = String(raw.server_case_id || '').trim().slice(0, 120);
+
+      const matched =
+        (serverCaseId && byCaseId.get(serverCaseId)) ||
+        (clientCaseId && (byClientId.get(clientCaseId) || byCaseId.get(clientCaseId)));
+
+      if (matched) {
+        this.cases.set(matched.case_id, { ...matched, owner_key: ownerKey });
+        skippedCount += 1;
+        results.push({
+          client_case_id: clientCaseId || matched.client_case_id || matched.case_id,
+          case_id: matched.case_id,
+          status: 'already_synced',
+          case: sanitizeCaseForResponse(matched),
+        });
+        continue;
+      }
+
+      const payload = {
+        title: raw.title,
+        problem_summary: raw.problem_summary || raw.summary || raw.title,
+        tags: Array.isArray(raw.tags) ? raw.tags : [],
+        issues: Array.isArray(raw.issues) ? raw.issues : [],
+        jurisdiction: raw.jurisdiction,
+        status: CASE_STATUSES.includes(raw.status) ? raw.status : 'not_started',
+        important_dates: Array.isArray(raw.important_dates) ? raw.important_dates : [],
+        source_references: Array.isArray(raw.source_references) ? raw.source_references : [],
+        user_notes: Array.isArray(raw.user_notes) ? raw.user_notes : [],
+        ...(clientCaseId ? { client_case_id: clientCaseId } : {}),
+      };
+
+      const created = this.createCase(ownerKey, payload);
+      const mutable = this._getMutableCase(ownerKey, created.case_id);
+      if (mutable && Array.isArray(raw.document_checklist) && raw.document_checklist.length > 0) {
+        mutable.document_checklist = raw.document_checklist.slice(0, 40).map((item, idx) => ({
+          doc_id: String(item?.doc_id || item?.id || `DOC-${idx + 1}`).slice(0, 80),
+          label: String(item?.label || item?.title || `Document ${idx + 1}`).slice(0, 200),
+          description: String(item?.description || '').slice(0, 400),
+          requirement_type: item?.requirement_type === 'optional' ? 'optional' : 'required',
+          status: ['missing', 'have', 'need_help'].includes(item?.status) ? item.status : 'missing',
+          user_note: item?.user_note ? String(item.user_note).slice(0, 400) : '',
+          updated_at: mutable.updated_at,
+        }));
+      }
+
+      const finalRecord = sanitizeCaseForResponse(mutable || created);
+      byCaseId.set(finalRecord.case_id, finalRecord);
+      if (clientCaseId) byClientId.set(clientCaseId, finalRecord);
+      upserted.push(finalRecord);
+      syncedCount += 1;
+      results.push({
+        client_case_id: clientCaseId || finalRecord.case_id,
+        case_id: finalRecord.case_id,
+        status: 'synced',
+        case: finalRecord,
+      });
+    }
+
+    return {
+      synced_count: syncedCount,
+      skipped_count: skippedCount,
+      upserted,
+      results,
+      cases: Array.from(byCaseId.values()),
+    };
   }
 }
 

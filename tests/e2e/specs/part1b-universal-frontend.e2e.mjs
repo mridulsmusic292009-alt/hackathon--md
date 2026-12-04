@@ -62,7 +62,9 @@ test('Haq 2.0 Part 1B — Universal Intelligence Frontend E2E Verification', asy
         'Mera makan malik security deposit wapas nahi kar raha aur dhamki de raha hai'
       );
       await page.waitFor(
-        () => /Understanding Your Problem/i.test(document.body.innerText),
+        () =>
+          !/checking official sources/i.test(document.body.innerText) &&
+          /Understanding Your Problem/i.test(document.body.innerText),
         { message: 'Hinglish query guidance did not render' }
       );
       const hinglishBody = await page.eval(() => document.body.innerText);

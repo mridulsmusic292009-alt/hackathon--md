@@ -1,3 +1,4 @@
+import { getApiBaseUrl } from '../api/client';
 import type {
   CollectionDocument,
   CollectionSource,
@@ -9,7 +10,8 @@ import type {
   MonitorRunSummary,
 } from './types';
 
-const ADMIN_API_BASE = '/api/v1/admin/collection';
+const API_V1_BASE = getApiBaseUrl();
+const ADMIN_API_BASE = `${API_V1_BASE}/admin/collection`;
 const DEFAULT_TIMEOUT_MS = 20000;
 const SESSION_TOKEN_KEY = 'haq:admin:token:v1';
 

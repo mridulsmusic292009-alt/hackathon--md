@@ -5,6 +5,7 @@ import { launchBrowserPage } from '../helpers/cdp.mjs';
 import {
   navigateTab,
   resetHomeAndClearStorage,
+  signInTestGoogleCitizen,
   submitHomeProblem,
   switchLanguage,
 } from '../helpers/ui.mjs';
@@ -291,6 +292,13 @@ test('Tier 1 & 2 UI Contracts — Shell, Intake, Guidance, Draft, Cases, Checkli
     });
 
     await t.test('T2-UI-06: Restricted localStorage SecurityError triggers in-memory fallback cleanly', async () => {
+      await signInTestGoogleCitizen(page, srv.baseUrl, undefined, { reload: false });
+      await page.enableRequestInterception((req) => {
+        if (req.url.includes('/api/v1/action-centre/cases')) {
+          return { status: 503, body: { error: 'offline storage test' } };
+        }
+        return null;
+      });
       const id = await page.addInitScript(`
         const origGet = Storage.prototype.getItem;
         const origSet = Storage.prototype.setItem;
@@ -324,6 +332,7 @@ test('Tier 1 & 2 UI Contracts — Shell, Intake, Guidance, Draft, Cases, Checkli
         assert.equal(afterReload, false, 'In-memory fallback should reset on page reload');
         assert.deepEqual(page.errors, []);
       } finally {
+        await page.disableRequestInterception();
         await page.removeInitScript(id);
       }
     });
@@ -442,7 +451,7 @@ test('Tier 1 & 2 UI Contracts — Shell, Intake, Guidance, Draft, Cases, Checkli
     });
 
     await t.test('T2-UI-08: My Cases 7 statuses, search, edit, timeline, reminders, reload persistence & confirmed delete', async () => {
-      await resetHomeAndClearStorage(page, srv.baseUrl);
+      await resetHomeAndClearStorage(page, srv.baseUrl, { authenticated: true });
       await switchLanguage(page, 'en');
       await navigateTab(page, 'cases');
 
@@ -526,7 +535,7 @@ test('Tier 1 & 2 UI Contracts — Shell, Intake, Guidance, Draft, Cases, Checkli
     });
 
     await t.test('T2-UI-09: Documents Checklist persistence, zero file inputs, and topic/language preservation', async () => {
-      await resetHomeAndClearStorage(page, srv.baseUrl);
+      await resetHomeAndClearStorage(page, srv.baseUrl, { authenticated: true });
       await switchLanguage(page, 'en');
       await navigateTab(page, 'documents');
 
@@ -675,7 +684,7 @@ test('Tier 1 & 2 UI Contracts — Shell, Intake, Guidance, Draft, Cases, Checkli
     });
 
     await t.test('T2-UI-12: Settings haq:prefs:v1 persistence & 2-step Delete All Local Device Data', async () => {
-      await resetHomeAndClearStorage(page, srv.baseUrl);
+      await resetHomeAndClearStorage(page, srv.baseUrl, { authenticated: true });
       await switchLanguage(page, 'en');
 
       // Create a case first so we verify full wipe

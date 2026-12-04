@@ -30,6 +30,10 @@ interface Props {
   loading: boolean;
   locationChoice: string;
   onChangeLocation: (value: string) => void;
+  districtChoice?: string;
+  onChangeDistrict?: (value: string) => void;
+  localAuthorityTier?: string;
+  onChangeLocalTier?: (value: string) => void;
   jurisdictions?: JurisdictionRegistryItem[];
   onSubmitProblem: (text: string, intakeContext?: GuidedIntakeContext) => void;
   resetKey?: number;
@@ -107,6 +111,10 @@ export function IntakeBar({
   loading,
   locationChoice,
   onChangeLocation,
+  districtChoice = '',
+  onChangeDistrict,
+  localAuthorityTier = '',
+  onChangeLocalTier,
   jurisdictions = [],
   onSubmitProblem,
   resetKey = 0,
@@ -242,6 +250,20 @@ export function IntakeBar({
   const otherStatesList = jurisdictions.filter(
     (j) => j.code !== 'IN-CENTRAL' && j.code !== 'IN-UP'
   );
+  const isRegionalScriptTyped =
+    /[\u0980-\u09FF\u0A00-\u0A7F\u0A80-\u0AFF\u0B80-\u0BFF\u0C00-\u0C7F\u0C80-\u0CFF\u0933]/.test(
+      text
+    ) ||
+    /(?:^|\s)(माझ्या|माझे|माझा|अर्जाची|तपासायची|आहे|नाही|मला|कसे|करायचे)(?=\s|$|[।?!,.])/.test(
+      text
+    );
+  const selectedJurMeta = jurisdictions.find(
+    (j) => j.name_en === locationChoice || j.code === locationChoice
+  );
+  const isStateVerifiedChoice =
+    locationChoice === 'uttar_pradesh' ||
+    locationChoice === 'central' ||
+    Boolean(selectedJurMeta?.state_verified);
 
   return (
     <Card as="section" padding="md" className="space-y-3.5">
@@ -290,6 +312,14 @@ export function IntakeBar({
                 ? `उदाहरण "${starterFilledNotice}" ऊपर भरा गया है। इसे अपनी बात से बदलें और "अगला कदम समझें" दबाएं।`
                 : `Example "${starterFilledNotice}" filled above. Change it to your own words, then press "Get Action Plan".`}
             </p>
+          )}
+
+          {isRegionalScriptTyped && (
+            <AlertBanner tone="info" urgent={false}>
+              {isHi
+                ? 'आपकी क्षेत्रीय भाषा पहचान ली गई है — हक़ खोज में सहायता करेगा और मूल सत्यापित हिन्दी/अंग्रेज़ी स्रोतों के शीर्षक ज्यों के त्यों दिखाएगा।'
+                : 'Regional Indian script detected — Haq uses cross-lingual query assistance while keeping verified English/Hindi source titles intact (interface labels stay in English/Hindi).'}
+            </AlertBanner>
           )}
 
           <div className="grid gap-2.5 sm:grid-cols-2">
@@ -355,6 +385,33 @@ export function IntakeBar({
             </AlertBanner>
           )}
 
+          {speechSupported && (
+            <p className="text-center text-xs text-[var(--haq-ink-muted)]">
+              {isHi
+                ? 'आवाज़ की रिकॉर्डिंग हक़ के सर्वर पर सहेजी नहीं जाती — आप कभी भी ऊपर टाइप कर सकते हैं।'
+                : 'Voice audio is never stored on Haq servers — you can switch to typing above anytime.'}
+            </p>
+          )}
+
+          {listening && (
+            <div className="flex flex-wrap items-center justify-center gap-2">
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                onClick={() => {
+                  stopListenRef.current?.();
+                  stopListenRef.current = null;
+                  setListening(false);
+                  textareaRef.current?.focus();
+                }}
+                className="min-h-[44px]"
+              >
+                {isHi ? 'लिखने पर वापस जाएं' : 'Switch to typing'}
+              </Button>
+            </div>
+          )}
+
           {needsSpeechConfirm && (
             <Card tone="accent" padding="sm" role="status" aria-live="polite" className="space-y-2.5">
               <p className="text-sm font-bold text-[var(--haq-accent-surface-ink)]">
@@ -381,7 +438,7 @@ export function IntakeBar({
                     textareaRef.current?.focus();
                   }}
                 >
-                  {isHi ? 'सुधारें' : 'Edit text'}
+                  {isHi ? 'सुधारें / लिखें' : 'Switch to typing'}
                 </Button>
               </div>
             </Card>
@@ -461,6 +518,85 @@ export function IntakeBar({
                 </div>
               )}
             </FormField>
+
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+              <StatusBadge
+                size="sm"
+                tone={isStateVerifiedChoice ? 'safe' : 'warn'}
+                label={
+                  locationChoice === 'auto'
+                    ? isHi
+                      ? 'संदेश से पहचानें (स्थान अनुमति आवश्यक नहीं)'
+                      : 'Auto-detect (no GPS permission needed)'
+                    : isStateVerifiedChoice
+                      ? isHi
+                        ? 'सत्यापित कवरेज (निर्धारित विषय)'
+                        : 'Verified coverage (specified subjects)'
+                      : isHi
+                        ? 'केंद्रीय नियम लागू · राज्य पोर्टल असत्यापित'
+                        : 'Central rules apply · State portals unverified'
+                }
+              />
+              {locationChoice !== 'uttar_pradesh' && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onChangeLocation('uttar_pradesh');
+                    onChangeDistrict?.('');
+                    onChangeLocalTier?.('');
+                  }}
+                  className="min-h-[44px] cursor-pointer px-2 text-xs font-bold text-[var(--haq-info)] underline-offset-2 hover:underline"
+                >
+                  {isHi ? 'स्थान रीसेट करें' : 'Reset location'}
+                </button>
+              )}
+            </div>
+
+            {(onChangeDistrict || onChangeLocalTier) && (
+              <div className="grid gap-3 sm:grid-cols-2">
+                {onChangeDistrict && (
+                  <FormField
+                    id="haq-district-input"
+                    label={isHi ? 'जिला / शहर (वैकल्पिक)' : 'District / City (optional)'}
+                  >
+                    {(a11yProps) => (
+                      <Input
+                        {...a11yProps}
+                        type="text"
+                        maxLength={80}
+                        value={districtChoice}
+                        disabled={loading}
+                        onChange={(e) => onChangeDistrict(e.target.value)}
+                        placeholder={isHi ? 'जैसे: लखनऊ, पटना, पुणे' : 'e.g., Lucknow, Patna, Pune'}
+                      />
+                    )}
+                  </FormField>
+                )}
+                {onChangeLocalTier && (
+                  <FormField
+                    id="haq-local-tier-select"
+                    label={isHi ? 'स्थानीय स्तर / निकाय (वैकल्पिक)' : 'Local Authority (optional)'}
+                  >
+                    {(a11yProps) => (
+                      <Select
+                        {...a11yProps}
+                        value={localAuthorityTier}
+                        disabled={loading}
+                        onChange={(e) => onChangeLocalTier(e.target.value)}
+                      >
+                        <option value="">{isHi ? 'सुनिश्चित नहीं / सभी' : 'Any / Not specified'}</option>
+                        <option value="district">{isHi ? 'जिला प्रशासन / कलेक्टर' : 'District Administration'}</option>
+                        <option value="municipal">{isHi ? 'नगर निगम / नगरपालिका' : 'Municipal Body'}</option>
+                        <option value="panchayat">{isHi ? 'ग्राम पंचायत / ब्लॉक' : 'Gram Panchayat / Block'}</option>
+                        <option value="state_department">{isHi ? 'राज्य सरकारी विभाग' : 'State Department'}</option>
+                        <option value="public_authority">{isHi ? 'सार्वजनिक प्राधिकरण / PSU' : 'Public Authority'}</option>
+                        <option value="court_tribunal">{isHi ? 'न्यायालय / अधिकरण' : 'Court / Tribunal'}</option>
+                      </Select>
+                    )}
+                  </FormField>
+                )}
+              </div>
+            )}
 
         {/* Optional Guided Intake Toggle (Non-blocking, >= 44px tap target) */}
         <div className="space-y-2.5">

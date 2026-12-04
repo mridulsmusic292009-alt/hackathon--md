@@ -6,6 +6,7 @@ import { launchBrowserPage } from '../helpers/cdp.mjs';
 import {
   navigateTab,
   resetHomeAndClearStorage,
+  signInTestGoogleCitizen,
   submitHomeProblem,
   switchLanguage,
 } from '../helpers/ui.mjs';
@@ -19,7 +20,7 @@ test('Tier 3 UI Combinations — Cross-Feature Lifecycles, Safety Bypass, Modes 
 
   try {
     await t.test('T3-UI-01: Full Citizen Lifecycle (Home -> Guidance -> Save Case -> Linked Checklist -> Reload -> Resume -> Draft)', async () => {
-      await resetHomeAndClearStorage(page, srv.baseUrl);
+      await resetHomeAndClearStorage(page, srv.baseUrl, { authenticated: true });
       await switchLanguage(page, 'en');
 
       await submitHomeProblem(page, 'My employer has not paid my salary for 3 months in Lucknow');
@@ -313,7 +314,7 @@ test('Tier 4 Journeys 1–7 — Real Browser EN & HI Across 390px, 768px & 1440p
   try {
     await t.test('EN Journeys 1–7 across 390px, 768px & 1440px', async (st) => {
       await page.setViewport(390, 844);
-      await resetHomeAndClearStorage(page, srv.baseUrl);
+      await resetHomeAndClearStorage(page, srv.baseUrl, { authenticated: true });
       await switchLanguage(page, 'en');
 
       // Journey 1 & 2: Clarification + Guided Helper -> Guidance (390px)

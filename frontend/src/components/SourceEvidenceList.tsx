@@ -459,14 +459,16 @@ export function SourceEvidenceList({
               key={ev.evidence_id}
               className="min-w-0 space-y-2.5 rounded-[var(--haq-radius-md)] border border-[var(--haq-border)] bg-[var(--haq-surface-muted)] p-3.5"
             >
-              <div className="flex flex-wrap items-start justify-between gap-2">
-                <div className="min-w-0 flex-1 space-y-0.5">
-                  <h3 className="text-base font-bold leading-snug text-[var(--haq-ink)]">
+              <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
+                <div className="min-w-0 space-y-0.5 sm:flex-1">
+                  <h3 className="break-words text-base font-bold leading-snug text-[var(--haq-ink)]">
                     {ev.document_title}
                   </h3>
-                  <p className="text-xs text-[var(--haq-ink-muted)]">{statusMeta.explanation}</p>
+                  <p className="break-words text-xs text-[var(--haq-ink-muted)]">{statusMeta.explanation}</p>
                 </div>
-                <StatusBadge size="sm" tone={statusMeta.tone} label={statusMeta.label} />
+                <div className="shrink-0 self-start">
+                  <StatusBadge size="sm" tone={statusMeta.tone} label={statusMeta.label} />
+                </div>
               </div>
               <p className="text-xs leading-relaxed text-[var(--haq-ink-muted)]">
                 {[

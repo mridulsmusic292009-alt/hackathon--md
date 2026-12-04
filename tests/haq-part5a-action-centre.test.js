@@ -4,6 +4,7 @@ import http from 'node:http';
 import { createApp } from '../backend/server.js';
 import { processCitizenGuidance } from '../backend/src/workflows/orchestrator.js';
 import { CASE_STATUSES, ActionCentreStore, hashOwnerToken } from '../backend/src/actionCentre/caseManager.js';
+import { signGoogleSessionToken } from '../backend/src/routes/googleAuth.js';
 import { prepareCitizenDraft } from '../backend/src/actionCentre/draftEngine.js';
 import { discoverAndAssessSchemes } from '../backend/src/actionCentre/schemeAssistance.js';
 import { discoverVerifiedAuthorities } from '../backend/src/actionCentre/authorityDiscovery.js';
@@ -223,6 +224,21 @@ test('Part 5A (9–16): Drafts, Missing Placeholders, Scheme Eligibility, Author
   assert.equal(notifRes.channel, 'in_app');
 
   // 15 & 16. Privacy / access control & REST API E2E on /api/v1/action-centre/*
+  const prevSecret = process.env.AUTH_SESSION_SECRET;
+  process.env.AUTH_SESSION_SECRET = 'haq-part5a-test-secret-0123456789';
+  const ownerACookie = `haq_session=${encodeURIComponent(
+    signGoogleSessionToken(
+      { sub: 'part5a-owner-a', email: 'a@example.in', name: 'Owner A', exp: Date.now() + 60_000 },
+      process.env.AUTH_SESSION_SECRET
+    )
+  )}`;
+  const ownerBCookie = `haq_session=${encodeURIComponent(
+    signGoogleSessionToken(
+      { sub: 'part5a-owner-b', email: 'b@example.in', name: 'Owner B', exp: Date.now() + 60_000 },
+      process.env.AUTH_SESSION_SECRET
+    )
+  )}`;
+
   const app = createApp();
   const server = http.createServer(app);
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
@@ -230,19 +246,19 @@ test('Part 5A (9–16): Drafts, Missing Placeholders, Scheme Eligibility, Author
   const baseUrl = `http://127.0.0.1:${port}`;
 
   try {
-    // Missing or short token rejected with 401
+    // Missing Google session or x-citizen-token-only rejected with 401
     const unauth = await fetch(`${baseUrl}/api/v1/action-centre/cases`);
     assert.equal(unauth.status, 401);
 
-    const shortTok = await fetch(`${baseUrl}/api/v1/action-centre/cases`, {
-      headers: { 'x-citizen-token': 'short' },
+    const legacyTokenOnly = await fetch(`${baseUrl}/api/v1/action-centre/cases`, {
+      headers: { 'x-citizen-token': OWNER_A_TOKEN },
     });
-    assert.equal(shortTok.status, 401);
+    assert.equal(legacyTokenOnly.status, 401);
 
-    // Owner A creates case via HTTP
+    // Owner A creates case via Google session cookie
     const createHttp = await fetch(`${baseUrl}/api/v1/action-centre/cases`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'x-citizen-token': OWNER_A_TOKEN },
+      headers: { 'Content-Type': 'application/json', Cookie: ownerACookie },
       body: JSON.stringify({
         title: 'Synthetic Wage Claim Case',
         problem_summary: 'Employer withheld synthetic salary in Lucknow.',
@@ -255,19 +271,19 @@ test('Part 5A (9–16): Drafts, Missing Placeholders, Scheme Eligibility, Author
 
     // Owner B gets 404 on Owner A's case
     const crossRead = await fetch(`${baseUrl}/api/v1/action-centre/cases/${httpCaseId}`, {
-      headers: { 'x-citizen-token': OWNER_B_TOKEN },
+      headers: { Cookie: ownerBCookie },
     });
     assert.equal(crossRead.status, 404);
 
     // Owner A safely deletes case
     const delHttp = await fetch(`${baseUrl}/api/v1/action-centre/cases/${httpCaseId}`, {
       method: 'DELETE',
-      headers: { 'x-citizen-token': OWNER_A_TOKEN },
+      headers: { Cookie: ownerACookie },
     });
     assert.equal(delHttp.status, 200);
 
     const afterDel = await fetch(`${baseUrl}/api/v1/action-centre/cases/${httpCaseId}`, {
-      headers: { 'x-citizen-token': OWNER_A_TOKEN },
+      headers: { Cookie: ownerACookie },
     });
     assert.equal(afterDel.status, 404);
 
@@ -278,5 +294,7 @@ test('Part 5A (9–16): Drafts, Missing Placeholders, Scheme Eligibility, Author
     assert.equal(authJson.jurisdiction_verified, true);
   } finally {
     await new Promise((r) => server.close(r));
+    if (prevSecret === undefined) delete process.env.AUTH_SESSION_SECRET;
+    else process.env.AUTH_SESSION_SECRET = prevSecret;
   }
 });

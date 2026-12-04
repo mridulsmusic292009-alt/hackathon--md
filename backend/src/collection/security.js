@@ -279,22 +279,23 @@ function constantTimeMatch(a, b) {
 
 export function requireAdminAuth(req, res, next) {
   const configuredToken = (process.env.HAQ_ADMIN_TOKEN || config.adminApiToken || '').trim();
+  const authHeader = String(req.headers?.authorization || '');
+  const bearerToken = authHeader.toLowerCase().startsWith('bearer ') ? authHeader.slice(7).trim() : '';
+  const headerToken = String(req.headers?.['x-admin-token'] || '').trim();
+  const provided = bearerToken || headerToken;
+
   if (!configuredToken) {
     return res.status(503).json({
       error: 'Administrative collection endpoints are disabled until HAQ_ADMIN_TOKEN is configured.',
     });
   }
 
-  const authHeader = String(req.headers?.authorization || '');
-  const bearerToken = authHeader.toLowerCase().startsWith('bearer ') ? authHeader.slice(7).trim() : '';
-  const headerToken = String(req.headers?.['x-admin-token'] || '').trim();
-  const provided = bearerToken || headerToken;
-
-  if (!provided || !constantTimeMatch(provided, configuredToken)) {
-    return res.status(401).json({
-      error: 'Unauthorized: valid admin credentials required for source management and ingestion.',
-    });
+  if (provided && constantTimeMatch(provided, configuredToken)) {
+    req.adminActor = 'shared-admin-token';
+    return next();
   }
 
-  return next();
+  return res.status(401).json({
+    error: 'Unauthorized: valid admin credentials required for source management and ingestion.',
+  });
 }

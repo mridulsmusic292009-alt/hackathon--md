@@ -1,6 +1,12 @@
-import { useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { WifiOff, HelpCircle, PhoneCall, Languages, Mic, MicOff } from 'lucide-react';
-import { fetchHealth, getLocalizedApiError, requestGuidance, syncCreateServerCase } from './api/client';
+import {
+  fetchHealth,
+  fetchServerCases,
+  getLocalizedApiError,
+  requestGuidance,
+  syncCreateServerCase,
+} from './api/client';
 import { INDIA_JURISDICTIONS } from './data/jurisdictions';
 import { webSpeechAdapter } from './speech/adapter';
 import { AccessibilityBar } from './components/AccessibilityBar';
@@ -8,12 +14,6 @@ import { IntakeBar } from './components/IntakeBar';
 import { HomeInfo } from './components/HomeInfo';
 import { EmergencyBanner } from './components/EmergencyBanner';
 import { GuidanceView } from './components/GuidanceView';
-import { DraftModal } from './components/DraftModal';
-import { CasesView } from './components/CasesView';
-import { ChecklistView } from './components/ChecklistView';
-import { DirectoryView } from './components/DirectoryView';
-import { SourcesView } from './components/SourcesView';
-import { SettingsView } from './components/SettingsView';
 import {
   AlertBanner,
   Button,
@@ -23,15 +23,34 @@ import {
   Input,
   LoadingSkeleton,
 } from './components/ui';
+
+import { CasesView } from './components/CasesView';
+import { useAuth } from './auth/AuthContext';
+import { ChecklistView } from './components/ChecklistView';
+import { DirectoryView } from './components/DirectoryView';
+import { SourcesView } from './components/SourcesView';
+import { SettingsView } from './components/SettingsView';
+import { SignInPage } from './components/SignInPage';
+
+const DraftModal = lazy(() =>
+  import('./components/DraftModal').then((m) => ({ default: m.DraftModal }))
+);
 import { clearAllHaqLocalData } from './storage/localStore';
 import {
   attachServerCaseId,
+  createBlankCase,
   createCaseFromGuidance,
   getDueRemindersSummary,
   getOrCreateCitizenToken,
   listCases,
+  loadStandaloneChecklist,
+  mergeServerCases,
+  saveDraftLocally,
+  saveStandaloneChecklist,
   updateTimelineStep,
+  upsertChecklistItem,
 } from './storage/casesStore';
+import { consumePendingAction } from './storage/pendingSave';
 import { DEFAULT_UI_PREFS, loadUIPrefs, saveUIPrefs } from './storage/prefsStore';
 import type {
   ActionIntent,
@@ -56,13 +75,37 @@ interface SubmitGuidanceOptions {
   intakeContext?: GuidedIntakeContext;
 }
 
+function getInitialTabFromPathname(): NavTab {
+  if (typeof window === 'undefined') return 'home';
+  const seg = window.location.pathname.replace(/^\/+|\/+$/g, '').toLowerCase();
+  if (
+    seg === 'cases' ||
+    seg === 'documents' ||
+    seg === 'directory' ||
+    seg === 'sources' ||
+    seg === 'settings' ||
+    seg === 'signin'
+  ) {
+    return seg;
+  }
+  return 'home';
+}
+
 export default function App() {
   const [prefs, setPrefs] = useState<UIPrefs>(() => loadUIPrefs());
   const prefsRef = useRef<UIPrefs>(prefs);
   prefsRef.current = prefs;
-  const { lang, highContrast, textScale, locationChoice, responseMode } = prefs;
+  const {
+    lang,
+    highContrast,
+    textScale,
+    locationChoice,
+    districtChoice = '',
+    localAuthorityTier = '',
+    responseMode,
+  } = prefs;
 
-  const [activeTab, setActiveTab] = useState<NavTab>('home');
+  const [activeTab, setActiveTab] = useState<NavTab>(getInitialTabFromPathname);
 
   const [health, setHealth] = useState<HealthResponse | null>(null);
   const [jurisdictions] = useState<JurisdictionRegistryItem[]>(INDIA_JURISDICTIONS);
@@ -89,12 +132,14 @@ export default function App() {
   const [savedCaseId, setSavedCaseId] = useState<string | null>(null);
   const [checklistCaseId, setChecklistCaseId] = useState<string | null>(null);
   const [documentsSubTab, setDocumentsSubTab] = useState<'checklist' | 'drafts'>('checklist');
+  const [pendingCreateCaseForm, setPendingCreateCaseForm] = useState(false);
   const [completedSteps, setCompletedSteps] = useState<number[]>([]);
   const [clarifyListening, setClarifyListening] = useState(false);
   const clarifyStopSpeechRef = useRef<(() => void) | null>(null);
 
   const activeRequestAbortRef = useRef<AbortController | null>(null);
   const lastAttemptRef = useRef<{ message: string; opts?: SubmitGuidanceOptions } | null>(null);
+  const auth = useAuth();
   const isHi = lang === 'hi';
 
   function commitPrefs(patch: Partial<UIPrefs>): UIPrefs {
@@ -104,6 +149,79 @@ export default function App() {
     saveUIPrefs(next);
     return next;
   }
+
+  useEffect(() => {
+    if (!auth.isAuthenticated) return;
+    const pending = consumePendingAction();
+    if (pending) {
+      if (pending.type === 'guidance_case') {
+        performSaveCurrentToCases(
+          pending.guidance as Parameters<typeof createCaseFromGuidance>[0],
+          pending.intakeContext,
+          pending.lang,
+          pending.completedSteps
+        );
+      } else if (pending.type === 'blank_case') {
+        const created = createBlankCase({
+          title: pending.title,
+          summary: pending.summary,
+          language: pending.lang,
+        });
+        setCases(listCases());
+        syncCreateServerCase(
+          { title: pending.title, problem_summary: pending.summary, client_case_id: created.id },
+          getOrCreateCitizenToken()
+        ).then((serverCaseId) => {
+          if (serverCaseId) setCases(attachServerCaseId(created.id, serverCaseId));
+        });
+      } else if (pending.type === 'draft') {
+        saveDraftLocally(pending.draft);
+      } else if (pending.type === 'custom_checklist') {
+        if (pending.caseId) {
+          setCases(upsertChecklistItem(pending.caseId, pending.item));
+        } else {
+          saveStandaloneChecklist([...loadStandaloneChecklist(), pending.item]);
+        }
+      } else if (pending.type === 'open_create_case_form') {
+        setActiveTab('cases');
+        setPendingCreateCaseForm(true);
+      }
+    }
+
+    if (typeof window !== 'undefined' && window.location.search.includes('auth=')) {
+      window.history.replaceState(null, '', window.location.pathname);
+    }
+
+    if (auth.cfAuth?.authenticated) {
+      fetchServerCases()
+        .then((serverCases) => {
+          if (serverCases.length > 0) setCases(mergeServerCases(serverCases));
+        })
+        .catch(() => {});
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [auth.isAuthenticated, auth.cfAuth?.authenticated]);
+
+  useEffect(() => {
+    const onNavigateSignIn = () => {
+      setActiveTab('signin');
+      if (typeof window !== 'undefined') {
+        if (window.location.pathname !== '/signin') {
+          window.history.pushState(null, '', '/signin');
+        }
+        window.scrollTo({ top: 0, behavior: 'auto' });
+      }
+    };
+    const onPopState = () => {
+      setActiveTab(getInitialTabFromPathname());
+    };
+    window.addEventListener('haq:navigate-signin', onNavigateSignIn);
+    window.addEventListener('popstate', onPopState);
+    return () => {
+      window.removeEventListener('haq:navigate-signin', onNavigateSignIn);
+      window.removeEventListener('popstate', onPopState);
+    };
+  }, []);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -138,20 +256,24 @@ export default function App() {
         : 'Haq (हक़) — Citizen Rights & Public-Service Navigation';
   }, [lang]);
 
-  function getJurisdictionHint(choice = locationChoice) {
+  function getJurisdictionHint(
+    choice = locationChoice,
+    district = prefsRef.current.districtChoice || ''
+  ) {
+    const cleanDistrict = district.trim() || null;
     if (choice === 'uttar_pradesh') {
-      return { state: 'uttar_pradesh', district: 'Lucknow' };
+      return { state: 'uttar_pradesh', district: cleanDistrict || 'Lucknow' };
     }
     if (choice === 'central') {
-      return { state: 'central', district: null };
+      return { state: 'central', district: cleanDistrict };
     }
     if (choice === 'other_state') {
-      return { state: 'Other State (Outside UP)', district: null };
+      return { state: 'Other State (Outside UP)', district: cleanDistrict };
     }
     if (choice === 'auto' || !choice.trim()) {
-      return {};
+      return cleanDistrict ? { district: cleanDistrict } : {};
     }
-    return { state: choice.trim(), district: null };
+    return { state: choice.trim(), district: cleanDistrict };
   }
 
   async function submitToHaq(message: string, opts?: SubmitGuidanceOptions) {
@@ -269,6 +391,14 @@ export default function App() {
     commitPrefs({ locationChoice: nextLocation });
   }
 
+  function handleChangeDistrict(nextDistrict: string) {
+    commitPrefs({ districtChoice: nextDistrict });
+  }
+
+  function handleChangeLocalTier(nextTier: string) {
+    commitPrefs({ localAuthorityTier: nextTier });
+  }
+
   function handleResetSession() {
     activeRequestAbortRef.current?.abort();
     clarifyStopSpeechRef.current?.();
@@ -291,12 +421,16 @@ export default function App() {
     setIntakeResetKey((k) => k + 1);
   }
 
-  function handleSaveCurrentToCases() {
-    if (!response || !('workflow_steps' in response)) return;
-    const created = createCaseFromGuidance(response, {
-      intake_context: lastIntakeContext,
-      language: lang,
-      completed_steps: completedSteps,
+  function performSaveCurrentToCases(
+    targetResp: Extract<GuideApiResponse, { workflow_steps: unknown }>,
+    intakeCtx: GuidedIntakeContext | undefined,
+    targetLang: UILanguage,
+    stepsDone: number[]
+  ) {
+    const created = createCaseFromGuidance(targetResp, {
+      intake_context: intakeCtx,
+      language: targetLang,
+      completed_steps: stepsDone,
     });
     setCases(listCases());
     setSavedCaseId(created.id);
@@ -307,11 +441,12 @@ export default function App() {
       {
         title: created.title,
         problem_summary: created.summary,
+        client_case_id: created.id,
         jurisdiction: {
-          level: response.jurisdiction.level,
-          state: response.jurisdiction.state,
-          district: response.jurisdiction.district,
-          jurisdiction_code: response.jurisdiction.state_code || 'IN-CENTRAL',
+          level: targetResp.jurisdiction.level,
+          state: targetResp.jurisdiction.state,
+          district: targetResp.jurisdiction.district,
+          jurisdiction_code: targetResp.jurisdiction.state_code || 'IN-CENTRAL',
         },
       },
       token
@@ -319,6 +454,24 @@ export default function App() {
       if (serverCaseId) {
         setCases(attachServerCaseId(created.id, serverCaseId));
       }
+    });
+  }
+
+  function handleSaveCurrentToCases() {
+    if (!response || !('workflow_steps' in response)) return;
+    auth.requireGoogleAuth({
+      lang,
+      scenario: 'create_case',
+      reasonEn: 'Sign in with Google to save this action plan to My Cases.',
+      reasonHi: 'इस कार्ययोजना को "मेरे मामले" में सहेजने के लिए Google से लॉग इन करें।',
+      onAuthorized: () => performSaveCurrentToCases(response, lastIntakeContext, lang, completedSteps),
+      pendingRedirectSave: {
+        type: 'guidance_case',
+        guidance: response,
+        intakeContext: lastIntakeContext,
+        lang,
+        completedSteps,
+      },
     });
   }
 
@@ -407,6 +560,9 @@ export default function App() {
         activeTab={activeTab}
         onSelectTab={(tab) => {
           if (tab === 'documents') setDocumentsSubTab('checklist');
+          if (typeof window !== 'undefined' && window.location.pathname === '/signin') {
+            window.history.pushState(null, '', '/');
+          }
           setActiveTab(tab);
         }}
         dueReminderCount={reminderSummary.activeCount}
@@ -492,15 +648,21 @@ export default function App() {
                     loading={loading}
                     locationChoice={locationChoice}
                     onChangeLocation={handleChangeLocation}
+                    districtChoice={districtChoice}
+                    onChangeDistrict={handleChangeDistrict}
+                    localAuthorityTier={localAuthorityTier}
+                    onChangeLocalTier={handleChangeLocalTier}
                     jurisdictions={jurisdictions}
                     resetKey={intakeResetKey}
-                    onSubmitProblem={(msg, intakeCtx) =>
-                      submitToHaq(msg, {
+                    onSubmitProblem={(msg, intakeCtx) => {
+                      const tierNote = localAuthorityTier ? ` [Local tier: ${localAuthorityTier}]` : '';
+                      const enrichedMsg = tierNote && !msg.includes('Local tier:') ? `${msg}${tierNote}` : msg;
+                      submitToHaq(enrichedMsg, {
                         extraHistory: [],
                         actionIntent: 'new',
                         intakeContext: intakeCtx,
-                      })
-                    }
+                      });
+                    }}
                   />
                 </div>
 
@@ -892,12 +1054,25 @@ export default function App() {
         )}
 
         {/* MY CASES & ACTION TRACKER VIEW */}
+        <Suspense
+          fallback={
+            activeTab !== 'home' ? (
+              <LoadingSkeleton
+                variant="card"
+                lines={4}
+                label={isHi ? 'व्यू लोड हो रहा है...' : 'Loading view...'}
+              />
+            ) : null
+          }
+        >
         {activeTab === 'cases' && (
           <CasesView
             lang={lang}
             cases={cases}
             onCasesChange={setCases}
             onDeleteAllLocalData={handleDeleteAllLocalData}
+            initialShowNewForm={pendingCreateCaseForm}
+            onConsumeInitialShowNewForm={() => setPendingCreateCaseForm(false)}
             onOpenChecklistForCase={(cid) => {
               setChecklistCaseId(cid);
               setDocumentsSubTab('checklist');
@@ -958,6 +1133,25 @@ export default function App() {
         {/* OFFICIAL SOURCES & VERIFICATION EXPLORER VIEW */}
         {activeTab === 'sources' && <SourcesView lang={lang} />}
 
+        {/* DEDICATED GOOGLE SIGN-IN VIEW */}
+        {activeTab === 'signin' && (
+          <SignInPage
+            lang={lang}
+            onReturnHome={() => {
+              if (typeof window !== 'undefined' && window.location.pathname === '/signin') {
+                window.history.pushState(null, '', '/');
+              }
+              setActiveTab('home');
+            }}
+            onGoToCases={() => {
+              if (typeof window !== 'undefined' && window.location.pathname === '/signin') {
+                window.history.pushState(null, '', '/cases');
+              }
+              setActiveTab('cases');
+            }}
+          />
+        )}
+
         {/* SETTINGS & PRIVACY VIEW */}
         {activeTab === 'settings' && (
           <SettingsView
@@ -976,6 +1170,7 @@ export default function App() {
             onDeleteAllLocalData={handleDeleteAllLocalData}
           />
         )}
+        </Suspense>
         </div>
       </main>
 
@@ -1069,13 +1264,15 @@ export default function App() {
 
       {/* Reviewable Document Draft Sheet */}
       {activeDraftType && response && 'problem_summary' in response && (
-        <DraftModal
-          draftType={activeDraftType}
-          lang={lang}
-          initialSummary={lastUserMessage || response.problem_summary}
-          caseId={savedCaseId}
-          onClose={() => setActiveDraftType(null)}
-        />
+        <Suspense fallback={null}>
+          <DraftModal
+            draftType={activeDraftType}
+            lang={lang}
+            initialSummary={lastUserMessage || response.problem_summary}
+            caseId={savedCaseId}
+            onClose={() => setActiveDraftType(null)}
+          />
+        </Suspense>
       )}
     </div>
   );

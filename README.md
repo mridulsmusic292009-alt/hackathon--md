@@ -31,6 +31,19 @@
 
 ## Architecture & Docs
 
+- [Part 6B Frontend Project Understanding](./docs/HAQ_PART6_FRONTEND_PROJECT_UNDERSTANDING.md)
+- [Part 6B Jurisdiction & All-India Location UX](./docs/HAQ_PART6_JURISDICTION_UX.md)
+- [Part 6B Multilingual UX](./docs/HAQ_PART6_MULTILINGUAL_UX.md)
+- [Part 6B Voice & Typing Fallback UX](./docs/HAQ_PART6_VOICE_UX.md)
+- [Part 6B Low-Bandwidth & Caching UX](./docs/HAQ_PART6_LOW_BANDWIDTH_UX.md)
+- [Part 6B Accessibility & Responsive Audit](./docs/HAQ_PART6_ACCESSIBILITY_AUDIT.md)
+- [Part 6B Coverage Presentation](./docs/HAQ_PART6_COVERAGE_PRESENTATION.md)
+- [Part 6B Frontend Test Report](./docs/HAQ_PART6_FRONTEND_TEST_REPORT.md)
+- [Part 6A Expansion & Production Readiness Understanding](./docs/HAQ_PART6_PROJECT_UNDERSTANDING.md)
+- [Part 6A All-India Jurisdiction & State Coverage](./docs/HAQ_PART6_STATE_COVERAGE.md)
+- [Part 6A Security Audit & Risk Register](./docs/HAQ_PART6_SECURITY_AUDIT.md)
+- [Part 6A Deployment & Rollback Guide](./docs/HAQ_PART6_DEPLOYMENT_GUIDE.md)
+- [Part 6A Backend Test Report](./docs/HAQ_PART6_BACKEND_TEST_REPORT.md)
 - [Part 5B Frontend Project Understanding](./docs/HAQ_PART5_FRONTEND_PROJECT_UNDERSTANDING.md)
 - [Part 5B My Cases UX](./docs/HAQ_PART5_MY_CASES_UX.md)
 - [Part 5B Action Centre UX](./docs/HAQ_PART5_ACTION_CENTRE_UX.md)
@@ -90,11 +103,11 @@
    ```bash
    npm run install:all
    ```
-3. **Run automated unit/integration test suite (`62` tests across 13 suites):**
+3. **Run automated unit/integration test suite (`70` tests across 15 suites):**
    ```bash
    npm test
    ```
-4. **Run real-browser CDP & API end-to-end suite (`10` specs across `360px`–`1440px` EN & HI + Admin `/admin` + Action Centre):**
+4. **Run real-browser CDP & API end-to-end suite (`12` specs across `360px`–`1440px` EN & HI + Admin `/admin` + Action Centre + Part 6B + Firebase Hosting):**
    ```bash
    npm run build:frontend
    node tests/e2e/run.mjs

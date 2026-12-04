@@ -4,6 +4,13 @@
   "main": "cloudflare/dist/worker.js",
   "compatibility_date": "2025-09-01",
   "compatibility_flags": ["nodejs_compat"],
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "haq-db",
+      "database_id": "6126f54b-f0ff-4579-98cd-160def9ba7ed"
+    }
+  ],
   "assets": {
     "directory": "./frontend/dist",
     "binding": "ASSETS",

@@ -5,6 +5,7 @@ import { launchBrowserPage } from '../helpers/cdp.mjs';
 import {
   navigateTab,
   resetHomeAndClearStorage,
+  signInTestGoogleCitizen,
   submitHomeProblem,
   switchLanguage,
 } from '../helpers/ui.mjs';
@@ -17,7 +18,7 @@ test('Haq 2.0 Part 5B — Citizen Action Centre Frontend E2E', async (t) => {
 
   try {
     await t.test('1–3. Create case from problem, view actual progress, complete/reopen step, notes, close & reopen', async () => {
-      await resetHomeAndClearStorage(page, srv.baseUrl);
+      await resetHomeAndClearStorage(page, srv.baseUrl, { authenticated: true });
       await switchLanguage(page, 'en');
       await submitHomeProblem(page, 'My employer in Lucknow refused to pay salary for 3 months.');
 

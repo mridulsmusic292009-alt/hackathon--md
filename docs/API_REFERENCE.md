@@ -124,3 +124,13 @@ All endpoints require `Authorization: Bearer <HAQ_ADMIN_TOKEN>` or `x-admin-toke
   - `POST /api/v1/action-centre/cases/:caseId/action-plan`, `PATCH /api/v1/action-centre/cases/:caseId/action-plan/:stepId`
   - `POST /api/v1/action-centre/cases/:caseId/documents`, `PATCH /api/v1/action-centre/cases/:caseId/documents/:docId`, `GET /api/v1/action-centre/cases/:caseId/documents/missing`
   - `POST/GET /api/v1/action-centre/cases/:caseId/reminders`, `DELETE /api/v1/action-centre/cases/:caseId/reminders/:reminderId` (official deadlines require `source_id`).
+
+### Part 6A — All-India Expansion, Multilingual, Voice & Readiness Endpoints (`/api/v1/expansion/*`)
+
+- `GET /api/v1/expansion/jurisdictions` — Public cacheable (`public, max-age=300`) list of all 37 canonical Indian jurisdictions with optional `?page=&page_size=&compact=true` low-bandwidth mode.
+- `GET /api/v1/expansion/coverage` — Honest All-India coverage report across all 8 `STATE_COVERAGE_STATUSES` (`pan_india_fully_verified: false`).
+- `GET /api/v1/expansion/languages` — Supported Indian languages (`full_verified` vs `retrieval_assisted`) and per-language benchmark evaluation.
+- `GET /api/v1/expansion/voice/capabilities` & `POST /api/v1/expansion/voice/transcribe` — Modular speech adapter discovery & transcription (`no-store`, `voice_recording_stored: false`, automatic `typed_input` fallback).
+- `GET /api/v1/expansion/evaluate` — Executes the 24-scenario integrated system evaluation and returns latency/memory metrics.
+- `POST /api/v1/expansion/states`, `GET /api/v1/expansion/maintenance`, `POST /api/v1/expansion/maintenance/review/:reviewId` — Admin-protected (`HAQ_ADMIN_TOKEN`) state package onboarding (`awaiting_verification`) and auditable knowledge re-verification queue.
+- `GET /api/v1/auth/me`, `POST /api/v1/auth/logout`, `GET /api/v1/auth/google/start`, `GET /api/v1/auth/google/callback` — Web Google OAuth session status, sign-out, and OAuth 2.0 popup/redirect endpoints backed by signed `HttpOnly` `haq_session` cookies (Cloudflare Worker & Express).

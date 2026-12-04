@@ -62,17 +62,73 @@ export async function switchLanguage(page, targetLang) {
   return clicked;
 }
 
-export async function resetHomeAndClearStorage(page, baseUrl) {
+async function buildTestSessionToken(user = { sub: 'google-test-uid-1', email: 'citizen@example.in', name: 'Asha Devi' }) {
+  const { signGoogleSessionToken } = await import('../../../backend/src/routes/googleAuth.js');
+  const secret =
+    process.env.AUTH_SESSION_SECRET ||
+    process.env.HAQ_ADMIN_TOKEN ||
+    'haq-e2e-test-session-secret-0123456789';
+  return signGoogleSessionToken(
+    {
+      sub: user.sub,
+      email: user.email,
+      name: user.name,
+      picture: null,
+      exp: Date.now() + 24 * 60 * 60 * 1000,
+    },
+    secret
+  );
+}
+
+export async function resetHomeAndClearStorage(page, baseUrl, opts = {}) {
+  await page.send('Network.clearBrowserCookies').catch(() => {});
+  if (opts.authenticated) {
+    const token = await buildTestSessionToken(opts.user);
+    await page.send('Network.setCookie', {
+      name: 'haq_session',
+      value: token,
+      url: baseUrl,
+      path: '/',
+      httpOnly: true,
+    });
+  }
   await page.goto(baseUrl);
-  await page.eval(() => {
+  const hadData = await page.eval(() => {
     try {
+      const len = localStorage.length + sessionStorage.length;
       localStorage.clear();
       sessionStorage.clear();
+      return len > 0;
     } catch {
-      // ignore if restricted
+      return false;
     }
   });
-  await page.reload();
+  if (hadData) {
+    await page.reload();
+  }
+  if (opts.authenticated) {
+    await page.sleep(150);
+  }
+}
+
+export async function signInTestGoogleCitizen(
+  page,
+  baseUrl,
+  user = { sub: 'google-test-uid-1', email: 'citizen@example.in', name: 'Asha Devi' },
+  opts = { reload: true }
+) {
+  const token = await buildTestSessionToken(user);
+  await page.send('Network.setCookie', {
+    name: 'haq_session',
+    value: token,
+    url: baseUrl,
+    path: '/',
+    httpOnly: true,
+  });
+  if (opts?.reload !== false) {
+    await page.reload();
+    await page.sleep(150);
+  }
 }
 
 export async function submitHomeProblem(page, text) {

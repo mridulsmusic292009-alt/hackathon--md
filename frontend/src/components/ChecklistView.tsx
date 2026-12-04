@@ -7,6 +7,7 @@ import {
   ShieldCheck,
 } from 'lucide-react';
 import { getLocalizedApiError, requestChecklist } from '../api/client';
+import { useAuth } from '../auth/AuthContext';
 import type { CaseChecklistStateItem, ChecklistItem, CitizenCase, UILanguage } from '../types';
 import {
   loadStandaloneChecklist,
@@ -144,6 +145,7 @@ export function ChecklistView({
   initialSubTab = 'checklist',
 }: Props) {
   const isHi = lang === 'hi';
+  const { isAuthenticated, requireGoogleAuth } = useAuth();
   const [subTab, setSubTab] = useState<'checklist' | 'drafts'>(initialSubTab);
   const [reqFilter, setReqFilter] = useState<'all' | 'required' | 'optional' | 'missing'>('all');
   const [topic, setTopic] = useState<string>(() => {
@@ -373,27 +375,43 @@ export function ChecklistView({
     itemId: string,
     status: 'available' | 'unavailable' | 'not_applicable'
   ) {
-    if (activeCase) {
-      onCasesChange(updateChecklistItem(activeCase.id, itemId, { status }));
-    } else {
-      setStandaloneItems((prev) => {
-        const next = prev.map((x) => (x.id === itemId ? { ...x, status } : x));
-        saveStandaloneChecklist(next);
-        return next;
-      });
-    }
+    requireGoogleAuth({
+      lang,
+      scenario: 'save_document',
+      reasonEn: 'Sign in with Google to save document readiness status.',
+      reasonHi: 'दस्तावेज़ की स्थिति सहेजने के लिए Google से लॉग इन करें।',
+      onAuthorized: () => {
+        if (activeCase) {
+          onCasesChange(updateChecklistItem(activeCase.id, itemId, { status }));
+        } else {
+          setStandaloneItems((prev) => {
+            const next = prev.map((x) => (x.id === itemId ? { ...x, status } : x));
+            saveStandaloneChecklist(next);
+            return next;
+          });
+        }
+      },
+    });
   }
 
   function handleObtainedFromChange(itemId: string, obtained_from: string) {
-    if (activeCase) {
-      onCasesChange(updateChecklistItem(activeCase.id, itemId, { obtained_from }));
-    } else {
-      setStandaloneItems((prev) => {
-        const next = prev.map((x) => (x.id === itemId ? { ...x, obtained_from } : x));
-        saveStandaloneChecklist(next);
-        return next;
-      });
-    }
+    requireGoogleAuth({
+      lang,
+      scenario: 'save_document',
+      reasonEn: 'Sign in with Google to save document notes to storage.',
+      reasonHi: 'दस्तावेज़ नोट्स सहेजने के लिए Google से लॉग इन करें।',
+      onAuthorized: () => {
+        if (activeCase) {
+          onCasesChange(updateChecklistItem(activeCase.id, itemId, { obtained_from }));
+        } else {
+          setStandaloneItems((prev) => {
+            const next = prev.map((x) => (x.id === itemId ? { ...x, obtained_from } : x));
+            saveStandaloneChecklist(next);
+            return next;
+          });
+        }
+      },
+    });
   }
 
   function handleAddCustomItem(e: React.FormEvent) {
@@ -419,36 +437,57 @@ export function ChecklistView({
       obtained_from: '',
     };
 
-    if (activeCase) {
-      onCasesChange(upsertChecklistItem(activeCase.id, item));
-    } else {
-      setStandaloneItems((prev) => {
-        const next = [...prev, item];
-        saveStandaloneChecklist(next);
-        return next;
-      });
-    }
-    setCustomLabel('');
-    setCustomWhere('');
-    setCustomLabelError(undefined);
-    setFeedbackMessage(
-      isHi
-        ? `"${trimmedLabel}" आपकी दस्तावेज़ सूची में जोड़ा गया।`
-        : `Added "${trimmedLabel}" to your checklist.`
-    );
+    requireGoogleAuth({
+      lang,
+      scenario: 'save_document',
+      reasonEn: 'Sign in with Google to save custom documents to your checklist.',
+      reasonHi: 'कस्टम दस्तावेज़ सहेजने के लिए Google से लॉग इन करें।',
+      pendingRedirectSave: {
+        type: 'custom_checklist',
+        caseId: activeCase?.id || null,
+        item,
+      },
+      onAuthorized: () => {
+        if (activeCase) {
+          onCasesChange(upsertChecklistItem(activeCase.id, item));
+        } else {
+          setStandaloneItems((prev) => {
+            const next = [...prev, item];
+            saveStandaloneChecklist(next);
+            return next;
+          });
+        }
+        setCustomLabel('');
+        setCustomWhere('');
+        setCustomLabelError(undefined);
+        setFeedbackMessage(
+          isHi
+            ? `"${trimmedLabel}" आपकी दस्तावेज़ सूची में जोड़ा गया।`
+            : `Added "${trimmedLabel}" to your checklist.`
+        );
+      },
+    });
   }
 
   function handleRemoveItem(itemId: string) {
-    if (activeCase) {
-      onCasesChange(removeChecklistItem(activeCase.id, itemId));
-    } else {
-      setStandaloneItems((prev) => {
-        const next = prev.filter((x) => x.id !== itemId);
-        saveStandaloneChecklist(next);
-        return next;
-      });
-    }
-    setFeedbackMessage(isHi ? 'कस्टम दस्तावेज़ हटाया गया।' : 'Custom item removed.');
+    requireGoogleAuth({
+      lang,
+      scenario: 'save_document',
+      reasonEn: 'Sign in with Google to update saved checklist items.',
+      reasonHi: 'सहेजे गए दस्तावेज़ बदलने के लिए Google से लॉग इन करें।',
+      onAuthorized: () => {
+        if (activeCase) {
+          onCasesChange(removeChecklistItem(activeCase.id, itemId));
+        } else {
+          setStandaloneItems((prev) => {
+            const next = prev.filter((x) => x.id !== itemId);
+            saveStandaloneChecklist(next);
+            return next;
+          });
+        }
+        setFeedbackMessage(isHi ? 'कस्टम दस्तावेज़ हटाया गया।' : 'Custom item removed.');
+      },
+    });
   }
 
   const readiness = useMemo(() => {
@@ -834,6 +873,48 @@ export function ChecklistView({
             {isHi ? 'सूची में जोड़ें' : 'Add Item'}
           </Button>
         </form>
+      </Card>
+
+      <Card as="section" padding="md" className="space-y-3">
+        <h2 className="text-base font-bold text-[var(--haq-ink)]">
+          {isHi
+            ? 'निजी केस फ़ाइल संग्रहण (Storage)'
+            : 'Private Case Attachments (Storage)'}
+        </h2>
+        <p className="text-xs text-[var(--haq-ink-muted)]">
+          {isHi
+            ? 'केवल Google से लॉग इन किए गए खाते के लिए: आपकी दस्तावेज़ तैयारी सूची और कस्टम रिकॉर्ड आपके खाते से जुड़कर सहेजे जाते हैं।'
+            : 'Signed-in Google accounts only: checklist records and attached case metadata save to your account.'}
+        </p>
+
+        {!isAuthenticated ? (
+          <Button
+            type="button"
+            variant="primary"
+            size="md"
+            className="min-h-[44px]"
+            onClick={() =>
+              requireGoogleAuth({
+                lang,
+                scenario: 'save_document',
+                reasonEn: 'Sign in with Google to attach and save private documents to storage.',
+                reasonHi: 'निजी दस्तावेज़ स्टोरेज में सहेजने के लिए Google से लॉग इन करें।',
+              })
+            }
+          >
+            {isHi ? 'दस्तावेज़ स्टोरेज में जोड़ें' : 'Attach & Save Document'}
+          </Button>
+        ) : (
+          <p className="text-xs text-[var(--haq-ink-muted)]">
+            {selectedCaseId
+              ? isHi
+                ? 'आपका Google खाता सक्रिय है — इस मामले की दस्तावेज़ सूची और नोट्स सुरक्षित रूप से सहेजे जाते हैं (कच्चे पहचान स्कैन सर्वर पर अपलोड नहीं किए जाते)।'
+                : 'Google account active — your case checklist statuses and custom document notes are saved for this case (raw ID scans are never uploaded).'
+              : isHi
+                ? 'मामले से जुड़े दस्तावेज़ सहेजने के लिए ऊपर एक सहेजा गया मामला चुनें।'
+                : 'Select a saved case above to link document tracking to your case.'}
+          </p>
+        )}
       </Card>
         </>
       )}

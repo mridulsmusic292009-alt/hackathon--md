@@ -1,10 +1,9 @@
 import express from 'express';
 import {
-  extractCitizenToken,
   getDefaultActionCentreStore,
   hashOwnerToken,
-  requireCitizenOwner,
 } from '../actionCentre/caseManager.js';
+import { getGoogleSessionFromReq, requireCitizenIdentity } from './googleAuth.js';
 import { prepareCitizenDraft } from '../actionCentre/draftEngine.js';
 import { discoverAndAssessSchemes } from '../actionCentre/schemeAssistance.js';
 import { discoverVerifiedAuthorities } from '../actionCentre/authorityDiscovery.js';
@@ -48,8 +47,8 @@ export function createActionCentreRouter({ store = getDefaultActionCentreStore()
 
   router.post('/drafts/prepare', (req, res) => {
     try {
-      const token = extractCitizenToken(req);
-      const ownerKey = token.length >= 16 ? hashOwnerToken(token) : null;
+      const session = getGoogleSessionFromReq(req);
+      const ownerKey = session?.sub ? hashOwnerToken(`google:${session.sub}`) : null;
       const caseId = req.body?.case_id ? String(req.body.case_id) : null;
       const draft = prepareCitizenDraft({
         draftType: req.body?.draft_type,
@@ -66,7 +65,7 @@ export function createActionCentreRouter({ store = getDefaultActionCentreStore()
   });
 
   // Private owner-isolated Citizen Case, Action Plan, Document & Reminder routes
-  router.use('/cases', requireCitizenOwner);
+  router.use('/cases', requireCitizenIdentity());
 
   router.get('/cases', (req, res) => {
     const cases = store.listCases(req.citizenOwnerKey);
@@ -79,6 +78,15 @@ export function createActionCentreRouter({ store = getDefaultActionCentreStore()
       return res.status(201).json({ case: created });
     } catch (err) {
       return res.status(400).json({ error: err?.message || 'Invalid case payload' });
+    }
+  });
+
+  router.post('/cases/sync', (req, res) => {
+    try {
+      const synced = store.syncGuestCases(req.citizenOwnerKey, req.body?.cases);
+      return res.json(synced);
+    } catch (err) {
+      return res.status(400).json({ error: err?.message || 'Invalid guest cases payload' });
     }
   });
 

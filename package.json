@@ -12,11 +12,9 @@
     "build:cloudflare": "npm run build:frontend && node scripts/build-cloudflare.mjs",
     "deploy:cloudflare": "npm run build:cloudflare && npx wrangler deploy",
     "start": "npm --prefix backend start",
-    "test": "node -e \"process.env.HAQ_DISABLE_LIVE_AI='true'; import('node:child_process').then(c => process.exit(c.spawnSync('node', ['--test', 'tests/api.test.js', 'tests/privacy.test.js', 'tests/rag-validator.test.js', 'tests/safety.test.js', 'tests/workflows.test.js', 'tests/universal-platform.test.js', 'tests/prompt3-fixes-and-features.test.js', 'tests/universal-knowledge-engine.test.js', 'tests/haq-part1a-universal-backend.test.js', 'tests/haq-part2a-knowledge-collection.test.js', 'tests/haq-part3a-retrieval-engine.test.js', 'tests/haq-part4a-decision-engine.test.js', 'tests/haq-part5a-action-centre.test.js', 'tests/haq-part6a-expansion-readiness.test.js', 'tests/haq-firebase-backend.test.js'], { stdio: 'inherit', env: process.env }).status ?? 1))\"",
+    "test": "node -e \"process.env.HAQ_DISABLE_LIVE_AI='true'; import('node:child_process').then(c => process.exit(c.spawnSync('node', ['--test', 'tests/api.test.js', 'tests/privacy.test.js', 'tests/rag-validator.test.js', 'tests/safety.test.js', 'tests/workflows.test.js', 'tests/universal-platform.test.js', 'tests/prompt3-fixes-and-features.test.js', 'tests/universal-knowledge-engine.test.js', 'tests/haq-part1a-universal-backend.test.js', 'tests/haq-part2a-knowledge-collection.test.js', 'tests/haq-part3a-retrieval-engine.test.js', 'tests/haq-part4a-decision-engine.test.js', 'tests/haq-part5a-action-centre.test.js', 'tests/haq-part6a-expansion-readiness.test.js'], { stdio: 'inherit', env: process.env }).status ?? 1))\"",
     "ingest": "node backend/scripts/ingest.js",
-    "sync:knowledge": "node backend/scripts/sync-knowledge.js",
-    "migrate:firestore": "node backend/scripts/migrate-to-firestore.js",
-    "firebase:emulators": "npx -y firebase-tools@latest emulators:start"
+    "sync:knowledge": "node backend/scripts/sync-knowledge.js"
   },
   "devDependencies": {
     "wrangler": "^4.169.0"

@@ -24,6 +24,7 @@ export async function startE2EServer({ liveAi = process.env.E2E_LIVE_AI === 'tru
     process.env.HAQ_DISABLE_LIVE_AI = 'true';
   }
   process.env.HAQ_SILENT_LOGS = 'true';
+  process.env.AUTH_SESSION_SECRET ||= 'haq-e2e-test-session-secret-0123456789';
 
   const { createApp } = await import('../../../backend/server.js');
   const app = createApp();

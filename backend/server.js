@@ -14,7 +14,28 @@ export function createApp() {
 
   app.use(
     helmet({
-      contentSecurityPolicy: false,
+      contentSecurityPolicy: {
+        directives: {
+          defaultSrc: ["'self'"],
+          baseUri: ["'self'"],
+          objectSrc: ["'none'"],
+          frameAncestors: ["'none'"],
+          scriptSrc: ["'self'", 'https://apis.google.com', 'https://www.gstatic.com', 'https://www.google.com'],
+          scriptSrcAttr: ["'unsafe-inline'"], // Google Fonts async <link onload="this.media='all'">
+          styleSrc: ["'self'", "'unsafe-inline'", 'https://fonts.googleapis.com'],
+          fontSrc: ["'self'", 'https://fonts.gstatic.com', 'data:'],
+          imgSrc: ["'self'", 'data:', 'blob:', 'https://lh3.googleusercontent.com', 'https://*.googleusercontent.com'],
+          connectSrc: [
+            "'self'",
+            'https://*.googleapis.com',
+            'https://*.firebaseio.com',
+            'https://*.firebaseapp.com',
+            'https://identitytoolkit.googleapis.com',
+            'https://securetoken.googleapis.com',
+          ],
+          frameSrc: ["'self'", 'https://*.firebaseapp.com', 'https://accounts.google.com'],
+        },
+      },
     })
   );
 
@@ -47,23 +68,56 @@ export function createApp() {
     max: 60,
     standardHeaders: true,
     legacyHeaders: false,
+    skip: (req) => req.method === 'GET' && req.path === '/v1/auth/me',
   });
   app.use('/api/', limiter);
+
+  const aiLimiter = rateLimit({
+    windowMs: 60 * 1000,
+    max: 25,
+    standardHeaders: true,
+    legacyHeaders: false,
+  });
+  app.use(
+    ['/api/v1/guide', '/api/v1/decision/analyze', '/api/v1/knowledge/discover', '/api/v1/retrieval/research'],
+    aiLimiter
+  );
 
   app.use('/api/v1', apiRouter);
 
   // Serve built frontend PWA if present
   const frontendDist = path.join(config.repoRoot, 'frontend', 'dist');
   if (fs.existsSync(frontendDist)) {
-    app.use(express.static(frontendDist));
+    app.use(
+      express.static(frontendDist, {
+        setHeaders(res, filePath) {
+          const base = path.basename(filePath);
+          if (
+            base === 'index.html' ||
+            base === 'sw.js' ||
+            base === 'registerSW.js' ||
+            base === 'manifest.webmanifest' ||
+            base.startsWith('workbox-')
+          ) {
+            res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+          }
+        },
+      })
+    );
     app.get('*', (req, res, next) => {
       if (req.path.startsWith('/api/')) return next();
+      res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
       return res.sendFile(path.join(frontendDist, 'index.html'));
     });
   }
 
   // Redacted error handler — never leak keys, stack traces, or citizen text
   app.use((err, _req, res, _next) => {
+    if (err?.status === 413 || err?.type === 'entity.too.large') {
+      return res.status(413).json({
+        error: 'Request payload too large (max 64KB).',
+      });
+    }
     if (err?.type === 'entity.parse.failed' || err?.status === 400) {
       return res.status(400).json({
         error: 'Invalid JSON request body.',

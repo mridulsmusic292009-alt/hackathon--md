@@ -6,6 +6,39 @@
 
 ---
 
+## Haq Firebase Migration — Part 1A: Backend Infrastructure
+
+- Added Firebase Admin SDK integration (`firebase-admin`) with Option B deployment configuration (`firebase.json`, `.firebaserc.example`, `firestore.rules`, `firestore.indexes.json`, `storage.rules`, `backend/Dockerfile`, `backend/.dockerignore`, `.env.example`) for Google Cloud Run + Firebase Hosting `/api/**` rewrites.
+- Added modular Firebase services under `backend/src/firebase/` (`app.js`, `authMiddleware.js`, `firestoreRepository.js`, `storageService.js`, `schedulerJobs.js`), `/api/v1/firebase/*` API endpoints (`backend/src/routes/firebase.js`), and non-destructive CLI `backend/scripts/migrate-to-firestore.js` (`--dry-run`, `--apply`, `--rollback`).
+- Updated `backend/src/routes/actionCentre.js` `/cases` routes to `requireCitizenIdentity()` (Firebase JWT UID ownership with backward-compatible `x-citizen-token` continuity when `FIREBASE_AUTH_REQUIRED=false`).
+- Authored strict `firestore.rules` via `firestore-rules-author` and verified backend unit/integration suite (`tests/haq-firebase-backend.test.js`) plus docs (`docs/FIREBASE_*.md`, `docs/FIRESTORE_SCHEMA.md`).
+
+---
+
+## Haq 2.0 Part 6B Changelog — All-India Citizen Experience & Production Readiness (Frontend)
+
+1. **All-India Jurisdiction Selection (`IntakeBar.tsx`, `prefsStore.ts`, `App.tsx`, `types.ts`):**
+   - Expanded `#haq-location-select` across 39 options covering `Uttar Pradesh — Lucknow (Verified)`, `Central Govt / All India`, `Auto-detect from message`, `Another State (Outside UP)`, and all 35 additional Indian States/UTs (`<State/UT> (Central laws apply)`).
+   - Added optional District input (`districtChoice`), Local Authority Tier selector (`localAuthorityTier`), honest inline verified vs. unverified-portal notices, and one-click `Reset location` with zero forced geolocation/GPS prompts.
+2. **Multilingual & Voice/Typing UX (`IntakeBar.tsx`, `SettingsView.tsx`):**
+   - Added automatic cross-lingual guidance notice for non-Devanagari Indian scripts and Marathi markers while preserving original statute/portal titles.
+   - Added `Switch to typing` control alongside Web Speech input and integrated `/api/v1/expansion/languages` + `/api/v1/expansion/voice-capabilities` in Settings (`Typed input always available · Browser STT ready · No voice recordings stored`).
+3. **Transparent Coverage & Low-Bandwidth Resilience (`CoverageView.tsx`, `SourcesView.tsx`, `client.ts`, `vite.config.ts`, `AccessibilityBar.tsx`):**
+   - Built searchable/paginated `Coverage & Languages` sub-tab under **Help & Sources** backed by `/api/v1/expansion/coverage`, `/jurisdictions?page=&page_size=10&compact=true`, and `/languages`, honestly reporting `2` of `37` jurisdictions verified (`IN-CENTRAL`, `IN-UP`) and `3` Full UI vs. `7` Query-assisted languages.
+   - Added `12/page` pagination + `Show all` + historical-first sorting in `SourcesView.tsx`, `5`-minute public-only TTL cache in `client.ts` (never caching private data), vendor/lazy chunk splitting in `vite.config.ts`, and fixed top utility bar skip-link wrapping at `A+` / `768px` in `AccessibilityBar.tsx`.
+4. **Part 6B Verification & Docs:**
+   - Added [part6b-expansion-readiness.e2e.mjs](../tests/e2e/specs/part6b-expansion-readiness.e2e.mjs) (`11/11` E2E specs passing, `64/64` unit tests passing) and created [HAQ_PART6_FRONTEND_PROJECT_UNDERSTANDING.md](./HAQ_PART6_FRONTEND_PROJECT_UNDERSTANDING.md), [HAQ_PART6_JURISDICTION_UX.md](./HAQ_PART6_JURISDICTION_UX.md), [HAQ_PART6_MULTILINGUAL_UX.md](./HAQ_PART6_MULTILINGUAL_UX.md), [HAQ_PART6_VOICE_UX.md](./HAQ_PART6_VOICE_UX.md), [HAQ_PART6_LOW_BANDWIDTH_UX.md](./HAQ_PART6_LOW_BANDWIDTH_UX.md), [HAQ_PART6_ACCESSIBILITY_AUDIT.md](./HAQ_PART6_ACCESSIBILITY_AUDIT.md), [HAQ_PART6_COVERAGE_PRESENTATION.md](./HAQ_PART6_COVERAGE_PRESENTATION.md), and [HAQ_PART6_FRONTEND_TEST_REPORT.md](./HAQ_PART6_FRONTEND_TEST_REPORT.md).
+
+---
+
+## Haq 2.0 Part 6A Changelog — All-India Expansion & Production Readiness (Backend)
+
+- Added modular expansion & readiness suite under `backend/src/expansion/` (`indiaJurisdictions.js`, `knowledgeMaintenance.js`, `multilingualEngine.js`, `voiceAndBandwidth.js`, `systemEvaluator.js`) mounted at `/api/v1/expansion/*` (`backend/src/routes/expansion.js` & `api.js`).
+- Added canonical hierarchical `<jurisdiction>:<tier>` identifiers, pluggable state providers, non-auto-verifying state package registration, 8-state All-India coverage reporting (`IN-CENTRAL` + `IN-UP` verified; 35 States/UTs tracked honestly without claiming pan-India verification), auditable maintenance review queue, 10-language detection/evaluation (`full_verified` vs `retrieval_assisted`), modular BHASHINI/typed speech fallback (`stores_voice_recordings: false`), low-bandwidth compact pagination, and 24-scenario integrated system evaluation (`24/24 passed`, mean `30.50ms`, `p95: 72.52ms`).
+- Updated `backend/src/config.js` & `.env.example`, added `tests/haq-part6a-expansion-readiness.test.js`, wrote all 11 Part 6 engineering/security/deployment/evaluation reports (`docs/HAQ_PART6_*.md`), and updated `README.md` and `docs/API_REFERENCE.md`.
+
+---
+
 ## Haq 2.0 Part 5B Changelog — Citizen Action Centre (Frontend)
 
 1. **My Cases Lifecycle, Actual Progress, Notes & Reminders (`CasesView.tsx`, `casesStore.ts`, `App.tsx`):**

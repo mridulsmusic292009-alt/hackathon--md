@@ -5,6 +5,7 @@ import { launchBrowserPage } from '../helpers/cdp.mjs';
 import {
   navigateTab,
   resetHomeAndClearStorage,
+  signInTestGoogleCitizen,
   submitHomeProblem,
   switchLanguage,
 } from '../helpers/ui.mjs';
@@ -71,6 +72,13 @@ test('Haq 2.0 Part 4B — Reliable Answer & Decision Experience Frontend E2E', a
         { message: 'Clicking Mark done did not toggle step completion' }
       );
 
+      await signInTestGoogleCitizen(page, srv.baseUrl);
+      await switchLanguage(page, 'en');
+      await submitHomeProblem(page, 'My employer in Lucknow has not paid my salary for 3 months and bank blocked my account.');
+      await page.waitFor(() => Boolean(window.__haqTest.find('button', '^Mark done$')), {
+        message: 'Guidance did not reload after Google sign-in',
+      });
+      await page.clickRole('button', '^Mark done$');
       await page.clickRole('button', 'Save to My Cases|मेरे मामलों में सहेजें');
       await page.waitFor(
         () => /Saved in My Cases/i.test(document.body.innerText),

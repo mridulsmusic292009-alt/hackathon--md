@@ -22,5 +22,8 @@
     "typescript": "^5.7.3",
     "vite": "^6.2.0",
     "vite-plugin-pwa": "^0.21.1"
+  },
+  "overrides": {
+    "@grpc/grpc-js": ">=1.13.6"
   }
 }

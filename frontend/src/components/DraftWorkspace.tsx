@@ -9,6 +9,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import { getLocalizedApiError, prepareActionCentreDraft } from '../api/client';
+import { useAuth } from '../auth/AuthContext';
 import {
   deleteSavedDraft,
   getOrCreateCitizenToken,
@@ -61,6 +62,7 @@ const PLACEHOLDER_REGEX = /\[[^\]\r\n]{2,120}\]/g;
 
 export function DraftWorkspace({ lang, cases, initialCaseId }: Props) {
   const isHi = lang === 'hi';
+  const { requireGoogleAuth } = useAuth();
   const [draftType, setDraftType] = useState(DRAFT_TEMPLATE_OPTIONS[0].value);
   const [linkedCaseId, setLinkedCaseId] = useState(initialCaseId || '');
   const [applicantName, setApplicantName] = useState('');
@@ -152,7 +154,7 @@ export function DraftWorkspace({ lang, cases, initialCaseId }: Props) {
       prepared?.title ||
       DRAFT_TEMPLATE_OPTIONS.find((d) => d.value === draftType)?.[isHi ? 'hi' : 'en'] ||
       'Citizen Draft';
-    const { drafts, saved } = saveDraftLocally({
+    const draftPayload = {
       id: activeSavedId,
       case_id: linkedCaseId || null,
       draft_type: draftType,
@@ -162,14 +164,24 @@ export function DraftWorkspace({ lang, cases, initialCaseId }: Props) {
       official_portal_url: prepared?.official_portal_url || '',
       submission_instructions: prepared?.submission_instructions || '',
       source_ids: prepared?.source_ids || [],
+    };
+    requireGoogleAuth({
+      lang,
+      scenario: 'save_document',
+      reasonEn: 'Sign in with Google to save drafts to storage.',
+      reasonHi: 'ड्राफ्ट को स्टोरेज में सहेजने के लिए Google से लॉग इन करें।',
+      pendingRedirectSave: { type: 'draft', draft: draftPayload },
+      onAuthorized: () => {
+        const { drafts, saved } = saveDraftLocally(draftPayload);
+        setSavedDrafts(drafts);
+        setActiveSavedId(saved.id);
+        setFeedback(
+          isHi
+            ? 'ड्राफ्ट आपके खाते के लिए सहेजा गया। आप बाद में इसे खोलकर संपादित कर सकते हैं।'
+            : 'Draft saved so you can return and edit it later.'
+        );
+      },
     });
-    setSavedDrafts(drafts);
-    setActiveSavedId(saved.id);
-    setFeedback(
-      isHi
-        ? 'ड्राफ्ट आपके ब्राउज़र में सहेजा गया। आप बाद में इसे खोलकर संपादित कर सकते हैं।'
-        : 'Draft saved locally in your browser so you can return and edit it later.'
-    );
   }
 
   function handleLoadSavedDraft(item: SavedCitizenDraft) {
@@ -514,11 +526,19 @@ export function DraftWorkspace({ lang, cases, initialCaseId }: Props) {
         tone="danger"
         onClose={() => setPendingDeleteId(null)}
         onConfirm={() => {
-          if (pendingDeleteId) {
-            setSavedDrafts(deleteSavedDraft(pendingDeleteId));
-            if (activeSavedId === pendingDeleteId) setActiveSavedId(undefined);
-          }
-          setPendingDeleteId(null);
+          requireGoogleAuth({
+            lang,
+            scenario: 'save_document',
+            reasonEn: 'Sign in with Google to modify saved drafts.',
+            reasonHi: 'सहेजे गए ड्राफ्ट बदलने के लिए Google से लॉग इन करें।',
+            onAuthorized: () => {
+              if (pendingDeleteId) {
+                setSavedDrafts(deleteSavedDraft(pendingDeleteId));
+                if (activeSavedId === pendingDeleteId) setActiveSavedId(undefined);
+              }
+              setPendingDeleteId(null);
+            },
+          });
         }}
       />
     </div>

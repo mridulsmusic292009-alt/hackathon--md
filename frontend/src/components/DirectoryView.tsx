@@ -606,11 +606,11 @@ export function DirectoryView({ lang }: Props) {
                   className="flex min-w-0 flex-col justify-between gap-3"
                 >
                   <div className="space-y-2">
-                    <div className="flex flex-wrap items-start justify-between gap-2">
-                      <h3 className="min-w-0 flex-1 text-base font-bold leading-snug text-[var(--haq-ink)]">
+                    <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
+                      <h3 className="min-w-0 break-words text-base font-bold leading-snug text-[var(--haq-ink)] sm:flex-1">
                         {isHi ? c.service_name_hi : c.service_name_en}
                       </h3>
-                      <div className="flex max-w-full shrink-0 flex-wrap gap-1.5">
+                      <div className="flex max-w-full flex-wrap gap-1.5 sm:max-w-[48%] sm:shrink-0 sm:justify-end">
                         <StatusBadge
                           tone="info"
                           label={isHi ? typeBadge.hi : typeBadge.en}

@@ -2,6 +2,7 @@ import { StrictMode, Suspense, lazy } from 'react';
 import { createRoot } from 'react-dom/client';
 import './index.css';
 import App from './App';
+import { AuthProvider } from './auth/AuthContext';
 
 const AdminApp = lazy(() => import('./admin/AdminApp'));
 const isAdminRoute =
@@ -21,7 +22,9 @@ createRoot(document.getElementById('root')!).render(
         <AdminApp />
       </Suspense>
     ) : (
-      <App />
+      <AuthProvider>
+        <App />
+      </AuthProvider>
     )}
   </StrictMode>
 );

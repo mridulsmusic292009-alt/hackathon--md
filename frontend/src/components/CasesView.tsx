@@ -20,11 +20,14 @@ import {
   Trash2,
 } from 'lucide-react';
 import {
+  fetchServerCases,
   syncCreateServerCase,
   syncCreateServerReminder,
   syncDeleteServerCase,
+  syncGuestCasesToServer,
   syncUpdateServerCase,
 } from '../api/client';
+import { useAuth } from '../auth/AuthContext';
 import type {
   CaseReminder,
   CaseStatus,
@@ -45,6 +48,8 @@ import {
   getDueRemindersSummary,
   getOrCreateCitizenToken,
   listSavedDrafts,
+  markCasesSyncedFromResults,
+  mergeServerCases,
   todayIsoDate,
   updateCaseDetails,
   updateCaseNotes,
@@ -79,6 +84,8 @@ interface Props {
   cases: CitizenCase[];
   onCasesChange: (next: CitizenCase[]) => void;
   onDeleteAllLocalData: () => void;
+  initialShowNewForm?: boolean;
+  onConsumeInitialShowNewForm?: () => void;
   onOpenChecklistForCase: (caseId: string) => void;
   onOpenDraftWorkspaceForCase?: (caseId: string) => void;
   onResumeOnHome: (c: CitizenCase) => void;
@@ -123,11 +130,14 @@ export function CasesView({
   cases,
   onCasesChange,
   onDeleteAllLocalData,
+  initialShowNewForm,
+  onConsumeInitialShowNewForm,
   onOpenChecklistForCase,
   onOpenDraftWorkspaceForCase,
   onResumeOnHome,
 }: Props) {
   const isHi = lang === 'hi';
+  const { cfAuth, isAuthenticated, requireGoogleAuth, openSignInPage } = useAuth();
   const [selectedId, setSelectedId] = useState<string | null>(cases[0]?.id || null);
   const [filterMode, setFilterMode] = useState<'active' | 'archived' | 'all'>('active');
   const [searchQuery, setSearchQuery] = useState('');
@@ -173,8 +183,83 @@ export function CasesView({
   const [feedbackMessage, setFeedbackMessage] = useState<string | null>(null);
   const [pendingConfirm, setPendingConfirm] = useState<PendingConfirm>(null);
 
+  // Guest-case explicit cloud sync & restore state
+  const [migrationDismissed, setMigrationDismissed] = useState(false);
+  const [migrationBusy, setMigrationBusy] = useState(false);
+  const [migrationError, setMigrationError] = useState<string | null>(null);
+  const [restoreBusy, setRestoreBusy] = useState(false);
+
   const persistent = isPersistentStorageAvailable();
   const reminderSummary = getDueRemindersSummary(cases);
+  const unsyncedGuestCases = useMemo(() => cases.filter((c) => !c.server_case_id), [cases]);
+
+  useEffect(() => {
+    if (initialShowNewForm) {
+      setNewFormErrors({});
+      setShowNewForm(true);
+      onConsumeInitialShowNewForm?.();
+    }
+  }, [initialShowNewForm, onConsumeInitialShowNewForm]);
+
+  useEffect(() => {
+    if (!isAuthenticated) {
+      setMigrationDismissed(false);
+      setMigrationError(null);
+      setMigrationBusy(false);
+    }
+  }, [isAuthenticated]);
+
+  async function handleSyncGuestCases() {
+    if (unsyncedGuestCases.length === 0 || migrationBusy) return;
+    setMigrationBusy(true);
+    setMigrationError(null);
+    try {
+      const synced = await syncGuestCasesToServer(unsyncedGuestCases);
+      let nextCases = markCasesSyncedFromResults(synced.results);
+      if (Array.isArray(synced.cases) && synced.cases.length > 0) {
+        nextCases = mergeServerCases(synced.cases);
+      }
+      onCasesChange(nextCases);
+      setMigrationDismissed(false);
+      setFeedbackMessage(
+        isHi
+          ? `${synced.synced_count} स्थानीय मामले Cloudflare D1 पर सुरक्षित रूप से सिंक हो गए।`
+          : `Synced ${synced.synced_count} local case(s) to Cloudflare D1.`
+      );
+    } catch {
+      setMigrationError(
+        isHi
+          ? 'क्लाउड सिंक अभी पूरा नहीं हो सका। आपके सभी स्थानीय मामले सुरक्षित हैं — कृपया पुनः प्रयास करें।'
+          : 'Cloud sync failed. All local cases remain preserved on this device — please retry.'
+      );
+    } finally {
+      setMigrationBusy(false);
+    }
+  }
+
+  async function handleRestoreFromCloud() {
+    if (restoreBusy) return;
+    setRestoreBusy(true);
+    setMigrationError(null);
+    try {
+      const serverCases = await fetchServerCases();
+      const next = serverCases.length > 0 ? mergeServerCases(serverCases) : cases;
+      onCasesChange(next);
+      setFeedbackMessage(
+        isHi
+          ? `क्लाउड (Cloudflare D1) से ${serverCases.length} मामले पुनर्स्थापित किए गए।`
+          : `Restored ${serverCases.length} case(s) from Cloudflare D1.`
+      );
+    } catch {
+      setMigrationError(
+        isHi
+          ? 'क्लाउड से मामले लोड नहीं हो सके। कृपया अपने Google सत्र की जांच करें।'
+          : 'Could not load cloud cases. Please verify your Google session and retry.'
+      );
+    } finally {
+      setRestoreBusy(false);
+    }
+  }
 
   function getCaseTitle(c: CitizenCase): string {
     return c.title?.trim() || (isHi ? 'नागरिक मार्गदर्शन मामला' : 'Citizen Guidance Case');
@@ -253,35 +338,49 @@ export function CasesView({
       return;
     }
 
-    const created = createBlankCase({
-      title: trimmedTitle,
-      summary: trimmedSummary,
-      language: lang,
-    });
-    const updated = [created, ...cases];
-    onCasesChange(updated);
-    setSelectedId(created.id);
-    setFilterMode('active');
-    setStatusFilter('all');
-    setSearchQuery('');
-    setNewTitle('');
-    setNewSummary('');
-    setNewFormErrors({});
-    setShowNewForm(false);
-    setFeedbackMessage(
-      isHi
-        ? `नया मामला "${trimmedTitle}" आपके ब्राउज़र में सहेजा गया।`
-        : `Saved new case "${trimmedTitle}" locally in this browser.`
-    );
+    requireGoogleAuth({
+      lang,
+      scenario: 'create_case',
+      reasonEn: 'Sign in with Google to add and save a new case to storage.',
+      reasonHi: 'नया मामला जोड़ने और स्टोरेज में सहेजने के लिए Google से लॉग इन करें।',
+      pendingRedirectSave: {
+        type: 'blank_case',
+        title: trimmedTitle,
+        summary: trimmedSummary,
+        lang,
+      },
+      onAuthorized: () => {
+        const created = createBlankCase({
+          title: trimmedTitle,
+          summary: trimmedSummary,
+          language: lang,
+        });
+        const updated = [created, ...cases];
+        onCasesChange(updated);
+        setSelectedId(created.id);
+        setFilterMode('active');
+        setStatusFilter('all');
+        setSearchQuery('');
+        setNewTitle('');
+        setNewSummary('');
+        setNewFormErrors({});
+        setShowNewForm(false);
+        setFeedbackMessage(
+          isHi
+            ? `नया मामला "${trimmedTitle}" सहेजा गया।`
+            : `Saved new case "${trimmedTitle}".`
+        );
 
-    const token = getOrCreateCitizenToken();
-    syncCreateServerCase(
-      { title: trimmedTitle, problem_summary: trimmedSummary },
-      token
-    ).then((serverCaseId) => {
-      if (serverCaseId) {
-        onCasesChange(attachServerCaseId(created.id, serverCaseId));
-      }
+        const token = getOrCreateCitizenToken();
+        syncCreateServerCase(
+          { title: trimmedTitle, problem_summary: trimmedSummary, client_case_id: created.id },
+          token
+        ).then((serverCaseId) => {
+          if (serverCaseId) {
+            onCasesChange(attachServerCaseId(created.id, serverCaseId));
+          }
+        });
+      },
     });
   }
 
@@ -309,16 +408,23 @@ export function CasesView({
       return;
     }
 
-    const next = updateCaseDetails(activeCase.id, {
-      title: trimmedTitle,
-      summary: trimmedSummary,
+    requireGoogleAuth({
+      lang,
+      reasonEn: 'Sign in with Google to save updated case details.',
+      reasonHi: 'मामले के विवरण में बदलाव सहेजने के लिए Google से लॉग इन करें।',
+      onAuthorized: () => {
+        const next = updateCaseDetails(activeCase.id, {
+          title: trimmedTitle,
+          summary: trimmedSummary,
+        });
+        onCasesChange(next);
+        setEditingDetails(false);
+        setEditDetailsErrors({});
+        setFeedbackMessage(
+          isHi ? 'मामले का विवरण अपडेट हो गया।' : 'Case details updated.'
+        );
+      },
     });
-    onCasesChange(next);
-    setEditingDetails(false);
-    setEditDetailsErrors({});
-    setFeedbackMessage(
-      isHi ? 'मामले का विवरण अपडेट हो गया।' : 'Case details updated.'
-    );
   }
 
   function handleSaveTimelineStep(e: React.FormEvent) {
@@ -332,42 +438,49 @@ export function CasesView({
       return;
     }
 
-    let next: CitizenCase[];
-    const wasEditing = Boolean(editingEntryId);
-    if (editingEntryId) {
-      next = updateTimelineStep(activeCase.id, editingEntryId, {
-        title: trimmedTitle,
-        date: stepDate || todayIsoDate(),
-        reference_number: stepRef.trim() || undefined,
-        department: stepDept.trim() || undefined,
-        response_summary: stepResponse.trim() || undefined,
-        next_follow_up_date: stepNextDate || undefined,
-        notes: stepNotes.trim() || undefined,
-      });
-    } else {
-      next = addTimelineStep(activeCase.id, {
-        title: trimmedTitle,
-        date: stepDate || todayIsoDate(),
-        reference_number: stepRef.trim() || undefined,
-        department: stepDept.trim() || undefined,
-        response_summary: stepResponse.trim() || undefined,
-        next_follow_up_date: stepNextDate || undefined,
-        notes: stepNotes.trim() || undefined,
-        completed: false,
-        provenance: 'citizen_entry',
-      });
-    }
-    onCasesChange(next);
-    resetTimelineForm();
-    setFeedbackMessage(
-      wasEditing
-        ? isHi
-          ? 'टाइमलाइन चरण अपडेट किया गया।'
-          : 'Timeline step updated.'
-        : isHi
-          ? 'नया चरण टाइमलाइन में जोड़ा गया।'
-          : 'Added new step to timeline.'
-    );
+    requireGoogleAuth({
+      lang,
+      reasonEn: 'Sign in with Google to save timeline steps for your case.',
+      reasonHi: 'मामले की टाइमलाइन सहेजने के लिए Google से लॉग इन करें।',
+      onAuthorized: () => {
+        let next: CitizenCase[];
+        const wasEditing = Boolean(editingEntryId);
+        if (editingEntryId) {
+          next = updateTimelineStep(activeCase.id, editingEntryId, {
+            title: trimmedTitle,
+            date: stepDate || todayIsoDate(),
+            reference_number: stepRef.trim() || undefined,
+            department: stepDept.trim() || undefined,
+            response_summary: stepResponse.trim() || undefined,
+            next_follow_up_date: stepNextDate || undefined,
+            notes: stepNotes.trim() || undefined,
+          });
+        } else {
+          next = addTimelineStep(activeCase.id, {
+            title: trimmedTitle,
+            date: stepDate || todayIsoDate(),
+            reference_number: stepRef.trim() || undefined,
+            department: stepDept.trim() || undefined,
+            response_summary: stepResponse.trim() || undefined,
+            next_follow_up_date: stepNextDate || undefined,
+            notes: stepNotes.trim() || undefined,
+            completed: false,
+            provenance: 'citizen_entry',
+          });
+        }
+        onCasesChange(next);
+        resetTimelineForm();
+        setFeedbackMessage(
+          wasEditing
+            ? isHi
+              ? 'टाइमलाइन चरण अपडेट किया गया।'
+              : 'Timeline step updated.'
+            : isHi
+              ? 'नया चरण टाइमलाइन में जोड़ा गया।'
+              : 'Added new step to timeline.'
+        );
+      },
+    });
   }
 
   function startEditStep(entry: TimelineEntry) {
@@ -424,50 +537,57 @@ export function CasesView({
       return;
     }
 
-    if (editingReminderId) {
-      const next = updateReminder(activeCase.id, editingReminderId, {
-        title: trimmedTitle,
-        due_date: remDate,
-        note: remNote.trim() || undefined,
-        reminder_type: remType,
-        is_official_deadline: isOfficial,
-        source_id: isOfficial ? remSourceId.trim() : null,
-      });
-      onCasesChange(next);
-      resetReminderForm();
-      setFeedbackMessage(
-        isHi ? 'रिमाइंडर अपडेट किया गया।' : 'Reminder updated.'
-      );
-      return;
-    }
+    requireGoogleAuth({
+      lang,
+      reasonEn: 'Sign in with Google to save case reminders.',
+      reasonHi: 'मामले के रिमाइंडर सहेजने के लिए Google से लॉग इन करें।',
+      onAuthorized: () => {
+        if (editingReminderId) {
+          const next = updateReminder(activeCase.id, editingReminderId, {
+            title: trimmedTitle,
+            due_date: remDate,
+            note: remNote.trim() || undefined,
+            reminder_type: remType,
+            is_official_deadline: isOfficial,
+            source_id: isOfficial ? remSourceId.trim() : null,
+          });
+          onCasesChange(next);
+          resetReminderForm();
+          setFeedbackMessage(
+            isHi ? 'रिमाइंडर अपडेट किया गया।' : 'Reminder updated.'
+          );
+          return;
+        }
 
-    const next = addReminder(activeCase.id, {
-      title: trimmedTitle,
-      due_date: remDate,
-      note: remNote.trim() || undefined,
-      completed: false,
-      reminder_type: remType,
-      is_official_deadline: isOfficial,
-      source_id: isOfficial ? remSourceId.trim() : null,
-    });
-    onCasesChange(next);
-    if (activeCase.server_case_id) {
-      syncCreateServerReminder(
-        activeCase.server_case_id,
-        {
+        const next = addReminder(activeCase.id, {
           title: trimmedTitle,
           due_date: remDate,
+          note: remNote.trim() || undefined,
+          completed: false,
           reminder_type: remType,
+          is_official_deadline: isOfficial,
           source_id: isOfficial ? remSourceId.trim() : null,
-          notes: remNote.trim(),
-        },
-        getOrCreateCitizenToken()
-      );
-    }
-    resetReminderForm();
-    setFeedbackMessage(
-      isHi ? 'फॉलो-अप रिमाइंडर जोड़ा गया।' : 'Follow-up reminder added.'
-    );
+        });
+        onCasesChange(next);
+        if (activeCase.server_case_id) {
+          syncCreateServerReminder(
+            activeCase.server_case_id,
+            {
+              title: trimmedTitle,
+              due_date: remDate,
+              reminder_type: remType,
+              source_id: isOfficial ? remSourceId.trim() : null,
+              notes: remNote.trim(),
+            },
+            getOrCreateCitizenToken()
+          );
+        }
+        resetReminderForm();
+        setFeedbackMessage(
+          isHi ? 'फॉलो-अप रिमाइंडर जोड़ा गया।' : 'Follow-up reminder added.'
+        );
+      },
+    });
   }
 
   async function handleCheckBrowserNotifications() {
@@ -679,12 +799,36 @@ export function CasesView({
               className="min-w-[44px]"
               leftIcon={<Plus className="h-4 w-4" strokeWidth={1.85} />}
               onClick={() => {
-                setNewFormErrors({});
-                setShowNewForm((prev) => !prev);
+                requireGoogleAuth({
+                  lang,
+                  scenario: 'create_case',
+                  pendingRedirectSave: { type: 'open_create_case_form' },
+                  onAuthorized: () => {
+                    setNewFormErrors({});
+                    setShowNewForm((prev) => !prev);
+                  },
+                });
               }}
             >
               {isHi ? 'नया मामला जोड़ें' : 'New Case'}
             </Button>
+            {isAuthenticated ? (
+              <Button
+                variant="secondary"
+                className="min-w-[44px]"
+                disabled={restoreBusy}
+                leftIcon={<RotateCcw className="h-4 w-4" strokeWidth={1.85} />}
+                onClick={handleRestoreFromCloud}
+              >
+                {restoreBusy
+                  ? isHi
+                    ? 'पुनर्स्थापित हो रहा है...'
+                    : 'Restoring...'
+                  : isHi
+                    ? 'क्लाउड से पुनर्स्थापित करें'
+                    : 'Restore from Cloud'}
+              </Button>
+            ) : null}
             {cases.length > 0 ? (
               <Button
                 variant="danger"
@@ -706,15 +850,165 @@ export function CasesView({
         icon={<ShieldAlert className="h-5 w-5 text-[var(--haq-ink)]" strokeWidth={1.85} />}
       >
         <p className="text-sm leading-relaxed text-[var(--haq-ink-muted)]">
-          {persistent
+          {!persistent
             ? isHi
-              ? 'यह डेटा केवल आपके इसी ब्राउज़र (localStorage) में सहेजा जाता है, हक़ के सर्वर पर नहीं। यह हार्डवेयर-एन्क्रिप्टेड नहीं है, इसलिए साझा कंप्यूटर या फोन पर उपयोग के बाद डेटा मिटा दें।'
-              : 'Cases are stored only in this browser (never on Haq servers). Browser storage is not hardware-encrypted — avoid shared public devices or delete local data when finished.'
-            : isHi
               ? 'ब्राउज़र ने लोकल स्टोरेज सीमित किया है — अस्थायी मेमोरी मोड सक्रिय है (पेज रिफ्रेश करने पर डेटा हट जाएगा)।'
-              : 'Browser persistent storage is restricted — running in temporary in-memory fallback (data clears on reload).'}
+              : 'Browser persistent storage is restricted — running in temporary in-memory fallback (data clears on reload).'
+            : cfAuth?.authenticated && cfAuth.user
+              ? isHi
+                ? `आप ${cfAuth.user.email || cfAuth.user.name || 'Google खाता'} से साइन इन हैं — आपके मामले Cloudflare D1 पर आपके निजी खाते से सुरक्षित रूप से सिंक होते हैं (चैट इतिहास सर्वर पर नहीं सहेजा जाता)।`
+                : `Signed in as ${cfAuth.user.email || cfAuth.user.name || 'Google Citizen'} — your cases sync privately to Cloudflare D1 (chat histories stay local and never sync to servers).`
+              : isHi
+                ? 'यह डेटा केवल आपके इसी ब्राउज़र (localStorage) में सहेजा जाता है, हक़ के सर्वर पर नहीं। यह हार्डवेयर-एन्क्रिप्टेड नहीं है, इसलिए साझा कंप्यूटर या फोन पर उपयोग के बाद डेटा मिटा दें।'
+                : 'Cases are stored only in this browser (never on Haq servers). Browser storage is not hardware-encrypted — avoid shared public devices or delete local data when finished.'}
         </p>
       </InfoPanel>
+
+      {!isAuthenticated ? (
+        <AlertBanner
+          tone="info"
+          urgent={false}
+          icon={<Lock className="h-5 w-5" strokeWidth={1.85} />}
+          title={
+            isHi
+              ? 'क्लाउड केस स्टोरेज के लिए Google से साइन इन करें'
+              : 'Sign in with Google for Cloud Case Storage'
+          }
+          actions={
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                variant="primary"
+                size="sm"
+                className="min-w-[44px]"
+                onClick={() =>
+                  requireGoogleAuth({
+                    lang,
+                    scenario: 'access_cases',
+                  })
+                }
+              >
+                {isHi ? 'Google से साइन इन करें' : 'Sign in with Google'}
+              </Button>
+              <Button
+                variant="secondary"
+                size="sm"
+                className="min-w-[44px]"
+                onClick={() =>
+                  requireGoogleAuth({
+                    lang,
+                    scenario: 'restore_cases',
+                    onAuthorized: () => {
+                      handleRestoreFromCloud();
+                    },
+                  })
+                }
+              >
+                {isHi ? 'क्लाउड मामले पुनर्स्थापित करें' : 'Restore Cloud Cases'}
+              </Button>
+              <Button
+                variant="secondary"
+                size="sm"
+                className="min-w-[44px]"
+                onClick={() => openSignInPage()}
+              >
+                {isHi ? 'साइन-इन पेज' : 'Sign-In Page'}
+              </Button>
+            </div>
+          }
+        >
+          <p className="text-sm leading-relaxed">
+            {isHi
+              ? 'व्यक्तिगत मामले Cloudflare D1 में सुरक्षित रूप से सहेजने व पुनर्स्थापित करने के लिए Google लॉग इन आवश्यक है। इस डिवाइस के मौजूदा स्थानीय मामले सुरक्षित रहते हैं।'
+              : 'Private cloud storage and cross-device case restore require Google sign-in. Any existing local guest cases remain on this device.'}
+          </p>
+        </AlertBanner>
+      ) : null}
+
+      {isAuthenticated && migrationError ? (
+        <AlertBanner
+          tone="danger"
+          urgent={false}
+          icon={<AlertTriangle className="h-5 w-5" strokeWidth={1.85} />}
+          title={isHi ? 'स्थानीय मामलों का क्लाउड सिंक विफल' : 'Guest Case Sync Failed'}
+          actions={
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                variant="primary"
+                size="sm"
+                className="min-w-[44px]"
+                disabled={migrationBusy}
+                onClick={handleSyncGuestCases}
+              >
+                {migrationBusy
+                  ? isHi
+                    ? 'पुनः प्रयास जारी...'
+                    : 'Retrying...'
+                  : isHi
+                    ? 'पुनः सिंक करें'
+                    : 'Retry Sync'}
+              </Button>
+              <Button
+                variant="secondary"
+                size="sm"
+                className="min-w-[44px]"
+                onClick={() => {
+                  setMigrationError(null);
+                  setMigrationDismissed(true);
+                }}
+              >
+                {isHi ? 'केवल स्थानीय रखें' : 'Keep Local Only'}
+              </Button>
+            </div>
+          }
+        >
+          {migrationError}
+        </AlertBanner>
+      ) : isAuthenticated && unsyncedGuestCases.length > 0 && !migrationDismissed ? (
+        <AlertBanner
+          tone="warn"
+          urgent={false}
+          icon={<Lock className="h-5 w-5" strokeWidth={1.85} />}
+          title={
+            isHi
+              ? `${unsyncedGuestCases.length} स्थानीय अतिथि मामले क्लाउड से जोड़ें?`
+              : `Sync ${unsyncedGuestCases.length} Local Guest Case(s) to Your Google Account?`
+          }
+          actions={
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                variant="primary"
+                size="sm"
+                className="min-w-[44px]"
+                disabled={migrationBusy}
+                onClick={handleSyncGuestCases}
+              >
+                {migrationBusy
+                  ? isHi
+                    ? 'सिंक हो रहा है...'
+                    : 'Syncing...'
+                  : isHi
+                    ? 'स्थानीय मामले क्लाउड पर सिंक करें'
+                    : 'Sync Local Cases to Cloud'}
+              </Button>
+              <Button
+                variant="secondary"
+                size="sm"
+                className="min-w-[44px]"
+                disabled={migrationBusy}
+                onClick={() => setMigrationDismissed(true)}
+              >
+                {isHi ? 'केवल स्थानीय रखें' : 'Keep Local Only'}
+              </Button>
+            </div>
+          }
+        >
+          <p className="text-sm leading-relaxed">
+            {isHi
+              ? 'आपकी अनुमति के बिना स्थानीय मामले स्वचालित रूप से अपलोड नहीं किए जाते। इन्हें बिना डुप्लिकेट बनाए आपके Google खाते (Cloudflare D1) में सहेजने के लिए सिंक चुनें।'
+              : 'Local guest cases are never uploaded automatically without your consent. Approve sync to merge them into your Cloudflare D1 account without duplicates.'}
+          </p>
+        </AlertBanner>
+      ) : null}
 
       {feedbackMessage ? (
         <SuccessBanner
@@ -938,7 +1232,14 @@ export function CasesView({
               variant="accent"
               className="min-w-[44px]"
               leftIcon={<Plus className="h-4 w-4" strokeWidth={1.85} />}
-              onClick={() => setShowNewForm(true)}
+              onClick={() =>
+                requireGoogleAuth({
+                  lang,
+                  scenario: 'create_case',
+                  pendingRedirectSave: { type: 'open_create_case_form' },
+                  onAuthorized: () => setShowNewForm(true),
+                })
+              }
             >
               {isHi ? 'नया मामला जोड़ें' : 'New Case'}
             </Button>
@@ -1001,6 +1302,19 @@ export function CasesView({
                     </p>
                     <div className="mt-2 flex flex-wrap items-center gap-1.5">
                       <StatusBadge caseStatus={c.status} lang={lang} />
+                      <StatusBadge
+                        size="sm"
+                        tone={c.server_case_id ? 'safe' : 'neutral'}
+                        label={
+                          c.server_case_id
+                            ? isHi
+                              ? 'क्लाउड पर सिंक (D1)'
+                              : 'Synced to Cloud (D1)'
+                            : isHi
+                              ? 'केवल स्थानीय'
+                              : 'Local Only'
+                        }
+                      />
                       {overdueForCase > 0 ? (
                         <StatusBadge
                           tone="danger"
@@ -1112,10 +1426,23 @@ export function CasesView({
                   </form>
                 ) : (
                   <>
-                    <div className="flex flex-wrap items-start justify-between gap-3">
-                      <div className="min-w-0 flex-1 space-y-1.5">
+                    <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+                      <div className="min-w-0 space-y-1.5 sm:flex-1">
                         <div className="flex flex-wrap items-center gap-2">
                           <StatusBadge caseStatus={activeCase.status} lang={lang} />
+                          <StatusBadge
+                            size="sm"
+                            tone={activeCase.server_case_id ? 'safe' : 'neutral'}
+                            label={
+                              activeCase.server_case_id
+                                ? isHi
+                                  ? 'क्लाउड पर सिंक (D1)'
+                                  : 'Synced to Cloud (D1)'
+                                : isHi
+                                  ? 'केवल स्थानीय'
+                                  : 'Local Only'
+                            }
+                          />
                           {activeCase.recommended_route_label ? (
                             <span className="inline-block max-w-full break-words rounded-[var(--haq-radius-md)] border border-[var(--haq-info-border)] bg-[var(--haq-info-surface)] px-2.5 py-1 text-xs font-semibold leading-snug text-[var(--haq-info-surface-ink)]">
                               {activeCase.recommended_route_label}
@@ -1215,7 +1542,13 @@ export function CasesView({
                           value={activeCase.status}
                           onChange={(e) => {
                             const nextStatus = e.target.value as CaseStatus;
-                            onCasesChange(updateCaseStatus(activeCase.id, nextStatus));
+                            requireGoogleAuth({
+                              lang,
+                              reasonEn: 'Sign in with Google to save case status updates.',
+                              reasonHi: 'मामले की स्थिति सहेजने के लिए Google से लॉग इन करें।',
+                              onAuthorized: () =>
+                                onCasesChange(updateCaseStatus(activeCase.id, nextStatus)),
+                            });
                           }}
                         >
                           {CASE_STATUS_ORDER.map((st) => (
@@ -1236,10 +1569,17 @@ export function CasesView({
                         className="min-w-[44px]"
                         leftIcon={<RotateCcw className="h-4 w-4" strokeWidth={1.85} />}
                         onClick={() => {
-                          onCasesChange(updateCaseStatus(activeCase.id, 'action_required'));
-                          setFeedbackMessage(
-                            isHi ? 'मामला फिर से सक्रिय किया गया।' : 'Case reopened for follow-up.'
-                          );
+                          requireGoogleAuth({
+                            lang,
+                            reasonEn: 'Sign in with Google to reopen and save this case.',
+                            reasonHi: 'मामला फिर से सक्रिय करने के लिए Google से लॉग इन करें।',
+                            onAuthorized: () => {
+                              onCasesChange(updateCaseStatus(activeCase.id, 'action_required'));
+                              setFeedbackMessage(
+                                isHi ? 'मामला फिर से सक्रिय किया गया।' : 'Case reopened for follow-up.'
+                              );
+                            },
+                          });
                         }}
                       >
                         {isHi ? 'मामला फिर से खोलें' : 'Reopen Case'}
@@ -1251,10 +1591,16 @@ export function CasesView({
                         className="min-w-[44px]"
                         leftIcon={<Lock className="h-4 w-4" strokeWidth={1.85} />}
                         onClick={() =>
-                          setPendingConfirm({
-                            type: 'close_case',
-                            caseId: activeCase.id,
-                            title: getCaseTitle(activeCase),
+                          requireGoogleAuth({
+                            lang,
+                            reasonEn: 'Sign in with Google to update case status.',
+                            reasonHi: 'मामले की स्थिति अपडेट करने के लिए Google से लॉग इन करें।',
+                            onAuthorized: () =>
+                              setPendingConfirm({
+                                type: 'close_case',
+                                caseId: activeCase.id,
+                                title: getCaseTitle(activeCase),
+                              }),
                           })
                         }
                       >
@@ -1267,12 +1613,18 @@ export function CasesView({
                       className="min-w-[44px]"
                       leftIcon={<Archive className="h-4 w-4" strokeWidth={1.85} />}
                       onClick={() =>
-                        onCasesChange(
-                          updateCaseStatus(
-                            activeCase.id,
-                            activeCase.status === 'archived' ? 'action_required' : 'archived'
-                          )
-                        )
+                        requireGoogleAuth({
+                          lang,
+                          reasonEn: 'Sign in with Google to archive or restore this case.',
+                          reasonHi: 'मामला संग्रहीत करने या वापस लाने के लिए Google से लॉग इन करें।',
+                          onAuthorized: () =>
+                            onCasesChange(
+                              updateCaseStatus(
+                                activeCase.id,
+                                activeCase.status === 'archived' ? 'action_required' : 'archived'
+                              )
+                            ),
+                        })
                       }
                     >
                       {activeCase.status === 'archived'
@@ -1322,8 +1674,15 @@ export function CasesView({
                               type="button"
                               aria-label={isHi ? 'नोट हटाएं' : 'Remove note'}
                               onClick={() => {
-                                const nextNotes = (activeCase.user_notes ?? []).filter((_, i) => i !== idx);
-                                onCasesChange(updateCaseNotes(activeCase.id, nextNotes));
+                                requireGoogleAuth({
+                                  lang,
+                                  reasonEn: 'Sign in with Google to save changes to case notes.',
+                                  reasonHi: 'मामले के नोट्स बदलने के लिए Google से लॉग इन करें।',
+                                  onAuthorized: () => {
+                                    const nextNotes = (activeCase.user_notes ?? []).filter((_, i) => i !== idx);
+                                    onCasesChange(updateCaseNotes(activeCase.id, nextNotes));
+                                  },
+                                });
                               }}
                               className="inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded text-base font-bold text-[var(--haq-danger)] hover:bg-[var(--haq-danger-surface)]"
                             >
@@ -1349,8 +1708,15 @@ export function CasesView({
                         onClick={() => {
                           const t = newNoteText.trim();
                           if (!t) return;
-                          onCasesChange(updateCaseNotes(activeCase.id, [...(activeCase.user_notes ?? []), t]));
-                          setNewNoteText('');
+                          requireGoogleAuth({
+                            lang,
+                            reasonEn: 'Sign in with Google to save personal case notes.',
+                            reasonHi: 'मामले में नोट्स सहेजने के लिए Google से लॉग इन करें।',
+                            onAuthorized: () => {
+                              onCasesChange(updateCaseNotes(activeCase.id, [...(activeCase.user_notes ?? []), t]));
+                              setNewNoteText('');
+                            },
+                          });
                         }}
                         className="min-h-[44px] shrink-0"
                       >
@@ -1457,11 +1823,17 @@ export function CasesView({
                               : 'Mark step complete'
                         }
                         onToggleComplete={() =>
-                          onCasesChange(
-                            updateTimelineStep(activeCase.id, step.id, {
-                              completed: !step.completed,
-                            })
-                          )
+                          requireGoogleAuth({
+                            lang,
+                            reasonEn: 'Sign in with Google to save timeline step progress.',
+                            reasonHi: 'कार्रवाई प्रगति सहेजने के लिए Google से लॉग इन करें।',
+                            onAuthorized: () =>
+                              onCasesChange(
+                                updateTimelineStep(activeCase.id, step.id, {
+                                  completed: !step.completed,
+                                })
+                              ),
+                          })
                         }
                         provenance={step.provenance}
                         provenanceLabel={
@@ -1758,9 +2130,15 @@ export function CasesView({
                             type="button"
                             aria-pressed={r.completed}
                             onClick={() =>
-                              onCasesChange(
-                                updateReminder(activeCase.id, r.id, { completed: !r.completed })
-                              )
+                              requireGoogleAuth({
+                                lang,
+                                reasonEn: 'Sign in with Google to save reminder progress.',
+                                reasonHi: 'रिमाइंडर स्थिति सहेजने के लिए Google से लॉग इन करें।',
+                                onAuthorized: () =>
+                                  onCasesChange(
+                                    updateReminder(activeCase.id, r.id, { completed: !r.completed })
+                                  ),
+                              })
                             }
                             className="flex min-h-[44px] min-w-0 flex-1 items-start gap-2.5 rounded-[var(--haq-radius-sm)] px-1.5 py-1 text-left"
                           >

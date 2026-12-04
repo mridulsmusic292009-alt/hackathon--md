@@ -3,16 +3,28 @@ import {
   Activity,
   Bell,
   Contrast,
+  Globe,
   Languages,
+  Mic,
   Shield,
   Trash2,
   Type,
   Volume2,
   VolumeX,
 } from 'lucide-react';
+import { fetchExpansionLanguages, fetchVoiceCapabilities } from '../api/client';
 import { webSpeechAdapter } from '../speech/adapter';
 import { isPersistentStorageAvailable } from '../storage/localStore';
-import type { HealthResponse, JurisdictionRegistryItem, ResponseMode, TextScale, UILanguage } from '../types';
+import { AccountAuthCard } from './AccountAuthCard';
+import type {
+  HealthResponse,
+  JurisdictionRegistryItem,
+  MultilingualSupportReport,
+  ResponseMode,
+  TextScale,
+  UILanguage,
+  VoiceCapabilitiesReport,
+} from '../types';
 import {
   AlertBanner,
   Button,
@@ -70,6 +82,8 @@ export function SettingsView({
   const [confirmWipe, setConfirmWipe] = useState(false);
   const [wipedDone, setWipedDone] = useState(false);
   const [notifInfo, setNotifInfo] = useState<string | null>(null);
+  const [langReport, setLangReport] = useState<MultilingualSupportReport | null>(null);
+  const [voiceReport, setVoiceReport] = useState<VoiceCapabilitiesReport | null>(null);
   const speechSupported =
     webSpeechAdapter.isSynthesisSupported() &&
     typeof window !== 'undefined' &&
@@ -77,7 +91,19 @@ export function SettingsView({
   const persistentStorage = isPersistentStorageAvailable();
 
   useEffect(() => {
+    const controller = new AbortController();
+    fetchExpansionLanguages({ signal: controller.signal })
+      .then((res) => {
+        if (!controller.signal.aborted) setLangReport(res);
+      })
+      .catch(() => {});
+    fetchVoiceCapabilities({ signal: controller.signal })
+      .then((res) => {
+        if (!controller.signal.aborted) setVoiceReport(res);
+      })
+      .catch(() => {});
     return () => {
+      controller.abort();
       webSpeechAdapter.stopSpeaking();
     };
   }, []);
@@ -400,6 +426,79 @@ export function SettingsView({
           )}
         </div>
       </Card>
+
+      {/* Part 6B Honest Multilingual & Voice Capabilities Card */}
+      <Card as="section" padding="md" className="space-y-4">
+        <h2 className="flex items-center gap-2 text-base font-bold leading-snug text-[var(--haq-ink)] sm:text-lg">
+          <Globe className="h-5 w-5 shrink-0 text-[var(--haq-accent)]" strokeWidth={1.85} aria-hidden="true" />
+          <span>{isHi ? 'समर्थित भाषाएं और आवाज़ क्षमताएं' : 'Supported Languages & Voice Capabilities'}</span>
+        </h2>
+
+        {langReport ? (
+          <div className="space-y-2">
+            <p className="text-xs leading-relaxed text-[var(--haq-ink-muted)]">
+              {langReport.honest_note}
+            </p>
+            <div className="flex flex-wrap gap-1.5">
+              {langReport.languages.map((l) => (
+                <StatusBadge
+                  key={l.code}
+                  size="sm"
+                  tone={l.support_tier === 'full_verified' ? 'safe' : 'info'}
+                  label={`${l.name} (${l.support_tier === 'full_verified' ? (isHi ? 'पूर्ण' : 'Full UI') : (isHi ? 'खोज-सहायता' : 'Query-assisted')})`}
+                />
+              ))}
+            </div>
+          </div>
+        ) : (
+          <p className="text-xs text-[var(--haq-ink-muted)]">
+            {isHi
+              ? 'हिन्दी, English और Hinglish में पूर्ण इंटरफ़ेस उपलब्ध है; अन्य भारतीय भाषाओं में क्रॉस-भाषा खोज सहायता।'
+              : 'English, Hindi, and Hinglish provide full verified UI support; additional Indian languages support cross-lingual retrieval assistance.'}
+          </p>
+        )}
+
+        <div className="flex flex-wrap items-center gap-2 border-t border-[var(--haq-border)] pt-3 text-xs">
+          <Mic className="h-4 w-4 shrink-0 text-[var(--haq-safe)]" aria-hidden="true" />
+          <span className="font-semibold text-[var(--haq-ink)]">
+            {isHi ? 'वॉइस व टाइपिंग विकल्प:' : 'Voice & Typing Adapters:'}
+          </span>
+          <StatusBadge
+            size="sm"
+            tone="safe"
+            label={isHi ? 'टाइपिंग हमेशा उपलब्ध' : 'Typed input always available'}
+          />
+          <StatusBadge
+            size="sm"
+            tone={webSpeechAdapter.isRecognitionSupported() ? 'safe' : 'neutral'}
+            label={
+              webSpeechAdapter.isRecognitionSupported()
+                ? isHi
+                  ? 'ब्राउज़र माइक समर्थित'
+                  : 'Browser STT ready'
+                : isHi
+                  ? 'ब्राउज़र STT अनुपलब्ध (टाइपिंग सक्रिय)'
+                  : 'Browser STT unavailable (typing active)'
+            }
+          />
+          {voiceReport && (
+            <StatusBadge
+              size="sm"
+              tone={voiceReport.adapters.bhashini_ulca.configured ? 'info' : 'neutral'}
+              label={
+                voiceReport.adapters.bhashini_ulca.configured
+                  ? 'BHASHINI ULCA configured'
+                  : isHi
+                    ? 'ऑडियो रिकॉर्डिंग सेव नहीं होती'
+                    : 'No voice recordings stored'
+              }
+            />
+          )}
+        </div>
+      </Card>
+
+      {/* Citizen Google Authentication & Private Cloud Sync */}
+      <AccountAuthCard lang={lang} onAccountDeleted={onDeleteAllLocalData} />
 
       {/* Honest Privacy & Local Storage Disclosures */}
       <InfoPanel

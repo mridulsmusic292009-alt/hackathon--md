@@ -11,6 +11,7 @@ import {
   Save,
 } from 'lucide-react';
 import { getLocalizedApiError, requestDraft } from '../api/client';
+import { useAuth } from '../auth/AuthContext';
 import { saveDraftLocally } from '../storage/casesStore';
 import type { DraftResponse, UILanguage } from '../types';
 import {
@@ -40,6 +41,7 @@ const PLACEHOLDER_REGEX = /\[[^\]\r\n]{2,120}\]/g;
 
 export function DraftModal({ draftType, lang, initialSummary, caseId, onClose }: Props) {
   const isHi = lang === 'hi';
+  const { requireGoogleAuth } = useAuth();
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [draft, setDraft] = useState<DraftResponse | null>(null);
@@ -311,7 +313,7 @@ export function DraftModal({ draftType, lang, initialSummary, caseId, onClose }:
 
   function handleSaveToDrafts() {
     if (!editedText.trim()) return;
-    saveDraftLocally({
+    const draftPayload = {
       case_id: caseId || null,
       draft_type: draftType,
       title: draft?.title || (isHi ? 'आवेदन ड्राफ्ट' : 'Application Draft'),
@@ -320,8 +322,18 @@ export function DraftModal({ draftType, lang, initialSummary, caseId, onClose }:
       official_portal_url: draft?.official_portal_url || '',
       submission_instructions: draft?.submission_instructions || '',
       source_ids: draft?.source_ids || [],
+    };
+    requireGoogleAuth({
+      lang,
+      scenario: 'save_document',
+      reasonEn: 'Sign in with Google to save drafts to storage.',
+      reasonHi: 'ड्राफ्ट को स्टोरेज में सहेजने के लिए Google से लॉग इन करें।',
+      pendingRedirectSave: { type: 'draft', draft: draftPayload },
+      onAuthorized: () => {
+        saveDraftLocally(draftPayload);
+        setSavedNotice(true);
+      },
     });
-    setSavedNotice(true);
   }
 
   const actionDisabled = loading || Boolean(error) || !editedText.trim();

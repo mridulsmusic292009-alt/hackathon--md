@@ -3,6 +3,8 @@ import {
   AlertTriangle,
   BookOpen,
   CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
   ExternalLink,
   Eye,
   FileText,
@@ -20,6 +22,7 @@ import type {
   StructuredEvidence,
   UILanguage,
 } from '../types';
+import { CoverageView } from './CoverageView';
 import {
   AlertBanner,
   Button,
@@ -35,6 +38,7 @@ import {
   Select,
   SourceRefTag,
   StatusBadge,
+  Tabs,
 } from './ui';
 import type { SemanticTone } from './ui';
 
@@ -143,6 +147,7 @@ function getWarningReasons(src: LegalSourceDetail, isHi: boolean): string[] {
 
 export function SourcesView({ lang }: Props) {
   const isHi = lang === 'hi';
+  const [subTab, setSubTab] = useState<'sources' | 'coverage'>('sources');
   const [query, setQuery] = useState('');
   const [debouncedQuery, setDebouncedQuery] = useState('');
   const [jurisdiction, setJurisdiction] = useState('');
@@ -152,6 +157,8 @@ export function SourcesView({ lang }: Props) {
   const [includeHistorical, setIncludeHistorical] = useState(false);
   const [domains, setDomains] = useState<DomainInfo[]>([]);
   const [sources, setSources] = useState<LegalSourceDetail[]>([]);
+  const [page, setPage] = useState(1);
+  const [showAll, setShowAll] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<unknown>(null);
   const [reloadNonce, setReloadNonce] = useState(0);
@@ -219,7 +226,10 @@ export function SourcesView({ lang }: Props) {
       },
       { signal: controller.signal }
     )
-      .then(setSources)
+      .then((list) => {
+        setSources(list);
+        setPage(1);
+      })
       .catch((err) => {
         if (err instanceof DOMException && err.name === 'AbortError') return;
         setError(err);
@@ -240,6 +250,20 @@ export function SourcesView({ lang }: Props) {
     setIncludeHistorical(false);
   }
 
+  const PAGE_SIZE = 12;
+  const orderedSources = includeHistorical
+    ? [...sources].sort(
+        (a, b) =>
+          Number(b.amendment_status === 'superseded' || b.amendment_status === 'repealed') -
+          Number(a.amendment_status === 'superseded' || a.amendment_status === 'repealed')
+      )
+    : sources;
+  const totalPages = Math.max(1, Math.ceil(orderedSources.length / PAGE_SIZE));
+  const safePage = Math.min(page, totalPages);
+  const visibleSources = showAll
+    ? orderedSources
+    : orderedSources.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE);
+
   return (
     <div className="space-y-4">
       <PageHeader
@@ -250,10 +274,25 @@ export function SourcesView({ lang }: Props) {
         }
         subtitle={
           isHi
-            ? 'हक़ के सभी उत्तर नीचे दिए गए सत्यापित भारतीय कानूनों, सरकारी योजनाओं और पोर्टलों से जुड़े हैं। प्रत्येक स्रोत का आधिकारिक संदर्भ और सरल सारांश अलग-अलग दिखाया गया है।'
-            : 'Every explanation in Haq links to these curated Indian statutes, government schemes, and official portals, separating official record metadata from plain-language summaries.'
+            ? 'हक़ के सभी उत्तर नीचे दिए गए सत्यापित भारतीय कानूनों, सरकारी योजनाओं और पोर्टलों से जुड़े हैं। प्रत्येक स्रोत का आधिकारिक संदर्भ, भारत-व्यापी कवरेज और भाषा समर्थन अलग-अलग दिखाया गया है।'
+            : 'Every explanation in Haq links to curated Indian statutes, government schemes, and official portals, plus transparent state and language coverage.'
         }
       />
+
+      <Tabs<'sources' | 'coverage'>
+        ariaLabel={isHi ? 'स्रोत और कवरेज' : 'Sources and coverage'}
+        value={subTab}
+        onChange={setSubTab}
+        items={[
+          { id: 'sources', label: isHi ? 'आधिकारिक स्रोत सूची' : 'Official Sources' },
+          { id: 'coverage', label: isHi ? 'कवरेज और भाषाएं (Coverage)' : 'Coverage & Languages' },
+        ]}
+      />
+
+      {subTab === 'coverage' ? (
+        <CoverageView lang={lang} />
+      ) : (
+        <>
 
       {/* Search & Filter Card */}
       <Card as="section" padding="md" className="space-y-4">
@@ -409,7 +448,7 @@ export function SourcesView({ lang }: Props) {
             {isHi ? `कुल ${sources.length} स्रोत मिले` : `${sources.length} curated source(s)`}
           </h2>
 
-          {sources.map((src) => {
+          {visibleSources.map((src) => {
             const categoryMeta = SOURCE_CATEGORY_LABELS[src.source_category] || {
               hi: src.source_category,
               en: src.source_category,
@@ -426,12 +465,12 @@ export function SourcesView({ lang }: Props) {
               <Card key={src.id} as="article" padding="md" className="min-w-0 space-y-3.5">
                 {/* Official Record Header & Metadata */}
                 <div className="space-y-2.5 border-b border-[var(--haq-border)] pb-3">
-                  <div className="flex flex-wrap items-start justify-between gap-2">
-                    <div className="min-w-0 flex-1 space-y-1">
-                      <h3 className="text-base font-bold leading-snug text-[var(--haq-ink)]">
+                  <div className="flex flex-col gap-2.5 sm:flex-row sm:items-start sm:justify-between">
+                    <div className="min-w-0 space-y-1 sm:flex-1">
+                      <h3 className="break-words text-base font-bold leading-snug text-[var(--haq-ink)]">
                         {src.title}
                       </h3>
-                      <p className="text-xs font-medium text-[var(--haq-ink-muted)]">
+                      <p className="break-words text-xs font-medium text-[var(--haq-ink-muted)]">
                         {[
                           src.act_or_notification_no,
                           src.section_ref,
@@ -443,7 +482,7 @@ export function SourcesView({ lang }: Props) {
                       </p>
                     </div>
 
-                    <div className="flex flex-wrap gap-1.5">
+                    <div className="flex flex-wrap gap-1.5 sm:max-w-[45%] sm:shrink-0 sm:justify-end">
                       <StatusBadge
                         tone={src.verification_warning ? 'warn' : 'safe'}
                         icon={
@@ -536,7 +575,63 @@ export function SourcesView({ lang }: Props) {
               </Card>
             );
           })}
+
+          {sources.length > PAGE_SIZE && (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-[var(--haq-radius-md)] border border-[var(--haq-border)] bg-[var(--haq-surface)] p-3">
+              <span className="text-xs font-semibold text-[var(--haq-ink-muted)] tabular-nums">
+                {showAll
+                  ? isHi
+                    ? `सभी ${sources.length} स्रोत दिख रहे हैं`
+                    : `Showing all ${sources.length} sources`
+                  : isHi
+                    ? `पृष्ठ ${safePage} / ${totalPages}`
+                    : `Page ${safePage} of ${totalPages}`}
+              </span>
+              <div className="flex flex-wrap gap-2">
+                {!showAll && (
+                  <>
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      disabled={safePage <= 1}
+                      onClick={() => setPage((p) => Math.max(1, p - 1))}
+                      leftIcon={<ChevronLeft className="h-4 w-4" />}
+                      className="min-h-[44px]"
+                    >
+                      {isHi ? 'पिछला' : 'Previous'}
+                    </Button>
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      disabled={safePage >= totalPages}
+                      onClick={() => setPage((p) => p + 1)}
+                      rightIcon={<ChevronRight className="h-4 w-4" />}
+                      className="min-h-[44px]"
+                    >
+                      {isHi ? 'अगला' : 'Next'}
+                    </Button>
+                  </>
+                )}
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => setShowAll((v) => !v)}
+                  className="min-h-[44px]"
+                >
+                  {showAll
+                    ? isHi
+                      ? 'पृष्ठानुसार देखें (12)'
+                      : 'Paginate (12/page)'
+                    : isHi
+                      ? 'सभी एक साथ देखें'
+                      : 'Show all'}
+                </Button>
+              </div>
+            </div>
+          )}
         </section>
+      )}
+        </>
       )}
 
       {/* Source & Passage Details Modal (Phase 7) */}
